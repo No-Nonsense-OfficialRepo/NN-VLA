@@ -4,3 +4,6 @@
 *.ttf binary
 *.zip binary
 *.exe binary
+vendor/vla/** -text
+vendor/vla/driver/*.cat binary
+vendor/vla/driver/*.sys binary

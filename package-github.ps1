@@ -3,6 +3,10 @@ param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'github-upload'))
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).Path.TrimEnd('\')
 $dist = Join-Path $root 'dist'
+$setupZip = Join-Path $dist 'NN-VLA-Prepare-this-PC-Windows-x64.zip'
+$native = Join-Path $root 'vendor\vla'
+$nativeManifest = Get-Content -LiteralPath (Join-Path $native 'manifest.json') -Raw | ConvertFrom-Json
+if (-not (Test-Path -LiteralPath $setupZip -PathType Leaf)) { throw 'Run build-prepare-pc.ps1 before packaging.' }
 $manifest = Get-Content -LiteralPath (Join-Path $dist 'manifest.json') -Raw | ConvertFrom-Json
 $validation = Get-Content -LiteralPath (Join-Path $dist 'validation.json') -Raw | ConvertFrom-Json
 $version = [string]$manifest.version
@@ -20,12 +24,21 @@ $rootFiles = @(
     'SOURCE-PROVENANCE.md', 'THIRD_PARTY_NOTICES.md',
     'GITHUB_UPLOAD.md', 'RELEASE_NOTES.md', 'requirements.txt',
     'build-requirements.lock', 'build.ps1', 'portable.spec.in',
-    'package-github.ps1'
+    'package-github.ps1', 'build-prepare-pc.ps1', 'PREPARE-PC.md'
 )
 $sourceFiles = [System.Collections.Generic.List[string]]::new()
 foreach ($name in $rootFiles) {
     $path = Join-Path $root $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing source file: $name" }
+    $sourceFiles.Add($path)
+}
+$nativeFiles = @('manifest.json') + @($nativeManifest.files.PSObject.Properties.Name)
+foreach ($name in $nativeFiles) {
+    $path = Join-Path $native $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing native VLA file: $name" }
+    if ($name -ne 'manifest.json' -and (Get-FileHash -LiteralPath $path).Hash -ne $nativeManifest.files.$name) {
+        throw "Native VLA file failed verification: $name"
+    }
     $sourceFiles.Add($path)
 }
 $allowedExtensions = @('.py', '.qml', '.svg', '.png', '.ico', '.ttf', '.txt', '.md')
@@ -45,17 +58,40 @@ foreach ($directory in @('src', 'hooks', 'tests', 'licenses')) {
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $output = (Resolve-Path -LiteralPath $OutputDirectory).Path.TrimEnd('\')
 $sourceZip = Join-Path $output "NN-VLA-v$version-source.zip"
-$previewZip = Join-Path $output "NN-VLA-v$version-preview-windows-x64.zip"
+$previewZip = Join-Path $output "NNVLA-v$version-Portable-Windows-x64.zip"
 $sourceTemp = Join-Path $output "NN-VLA-v$version-source.tmp.zip"
 $previewTemp = Join-Path $output "NN-VLA-v$version-preview.tmp.zip"
 
 Add-Type -AssemblyName System.IO.Compression
-function Add-ZipEntry($archive, [string]$path, [string]$entryName) {
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Copy-ZipStream($archive, $inputStream, [string]$entryName) {
     $entry = $archive.CreateEntry($entryName, [IO.Compression.CompressionLevel]::Optimal)
-    $inputStream = [IO.File]::OpenRead($path)
     $entryStream = $entry.Open()
     try { $inputStream.CopyTo($entryStream) }
     finally { $entryStream.Dispose(); $inputStream.Dispose() }
+}
+function Add-SetupEntries($archive, [string]$prefix) {
+    $setup = [IO.Compression.ZipFile]::OpenRead($setupZip)
+    try {
+        if (-not $setup.GetEntry('Prepare this PC/Prepare this PC.exe')) { throw 'Setup ZIP is missing its EXE.' }
+        foreach ($name in $nativeFiles) {
+            $entry = $setup.GetEntry("Prepare this PC/_internal/vendor/vla/$name")
+            if (-not $entry) { throw "Setup ZIP is missing $name." }
+            $stream = $entry.Open()
+            try { $setupHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+            finally { $stream.Dispose() }
+            if ($setupHash -ne (Get-FileHash -LiteralPath (Join-Path $native $name)).Hash) {
+                throw "Setup ZIP has a different native VLA file: $name"
+            }
+        }
+        foreach ($entry in $setup.Entries) {
+            if (-not $entry.Name) { continue }
+            if ($entry.FullName -notmatch '^Prepare this PC/' -or $entry.FullName -match '(^|/)\.\.(/|$)|\\|:') {
+                throw "Unexpected setup ZIP entry: $($entry.FullName)"
+            }
+            Copy-ZipStream $archive ($entry.Open()) "$prefix/$($entry.FullName)"
+        }
+    } finally { $setup.Dispose() }
 }
 function Write-Zip([string]$path, [object[]]$files, [string]$prefix, [bool]$stripDist = $false) {
     $stream = [IO.File]::Open($path, [IO.FileMode]::Create, [IO.FileAccess]::Write)
@@ -66,8 +102,9 @@ function Write-Zip([string]$path, [object[]]$files, [string]$prefix, [bool]$stri
             $relative = [IO.Path]::GetRelativePath($root, $fullPath).Replace('\', '/')
             if ($relative.StartsWith('../') -or $relative -eq '..') { throw "File outside project: $fullPath" }
             if ($stripDist -and $relative.StartsWith('dist/')) { $relative = $relative.Substring(5) }
-            Add-ZipEntry $archive $fullPath "$prefix/$relative"
+            Copy-ZipStream $archive ([IO.File]::OpenRead($fullPath)) "$prefix/$relative"
         }
+        if ($stripDist) { Add-SetupEntries $archive $prefix }
     } finally { $archive.Dispose(); $stream.Dispose() }
 }
 
@@ -75,19 +112,16 @@ $sortedSource = @($sourceFiles | Sort-Object)
 Write-Zip $sourceTemp $sortedSource "NN-VLA-v$version"
 $releaseFiles = @(
     $exe, (Join-Path $dist 'manifest.json'), (Join-Path $dist 'validation.json'),
-    (Join-Path $root 'README.md'), (Join-Path $root 'RELEASE_NOTES.md'),
+    (Join-Path $root 'PREPARE-PC.md'), (Join-Path $root 'RELEASE_NOTES.md'),
     (Join-Path $root 'SOURCE-PROVENANCE.md'), (Join-Path $root 'THIRD_PARTY_NOTICES.md'),
     (Join-Path $root 'LICENSE')
 ) + @(Get-ChildItem -LiteralPath (Join-Path $root 'licenses') -Recurse -File | ForEach-Object FullName) +
     @(Get-ChildItem -LiteralPath (Join-Path $root 'src\lantool\qt\assets\fonts') -File -Filter '*-OFL.txt' | ForEach-Object FullName)
-Write-Zip $previewTemp $releaseFiles "NN-VLA-v$version-preview" $true
+Write-Zip $previewTemp $releaseFiles "NN-VLA-v$version-Portable" $true
 
 Move-Item -LiteralPath $sourceTemp -Destination $sourceZip -Force
 Move-Item -LiteralPath $previewTemp -Destination $previewZip -Force
-Get-ChildItem -LiteralPath $output -File -Filter 'NN-VLA-v*.zip' |
-    Where-Object { $_.FullName -notin @($sourceZip, $previewZip) } |
-    ForEach-Object { Remove-Item -LiteralPath $_.FullName }
-$lines = @($sourceZip, $previewZip) | ForEach-Object {
+$lines = @($sourceZip, $previewZip, $setupZip) | ForEach-Object {
     "$( (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() )  $(Split-Path -Leaf $_)"
 }
 $lines | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8

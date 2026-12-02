@@ -113,10 +113,13 @@ $manifest = [ordered]@{
     native_vla_bundled = $false
 }
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $oldManifest -Encoding utf8
-$oldValidation = Join-Path $out 'validation.json'
-if (Test-Path -LiteralPath $oldValidation -PathType Leaf) {
-    Remove-Item -LiteralPath $oldValidation
+$validation = [ordered]@{
+    version = $nextVersion
+    exe_sha256 = $hash
+    packaged_smoke = $smokeResult
+    two_pc_tested = $false
 }
+$validation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'validation.json') -Encoding utf8
 Get-ChildItem -LiteralPath $out -File -Filter 'NN VLA*.exe' |
     Where-Object { $_.Name -ne $exeName } |
     ForEach-Object {

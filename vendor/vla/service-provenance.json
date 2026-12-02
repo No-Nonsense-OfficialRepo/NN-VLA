@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "backend": "lan-launcher-vla",
+  "service_name": "LanLauncherVLA",
+  "display_name": "VLA - Virtual LAN Adaptor",
+  "executable": "vla-service.exe",
+  "api_port": 47993,
+  "driver_mode": "shared-signed",
+  "driver_service": "zttap300",
+  "driver_component": "zttap300",
+  "source_commit": "185a3a2c76e6bf1b1c0415871f43076638eb007c",
+  "patch_sha256": "205451603afa78ecab9448a8eb75cf3b4acd7166ed6b4014801d1b56c9c9d4c0",
+  "executable_sha256": "69d8d360a3c062ca16ff1549402e02e6559795bffb9d856d86d88339e400405d"
+}

@@ -4,7 +4,9 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 ## Download a test build
 
-[Download NNVLA v1.0.11 Test Build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.11) from the separate test-build repository. Download its attached ZIP, extract it to a writable folder, and run `NN VLA V1.0.11.exe`. This development build does not bundle the native service or driver, so it cannot set up tunnelling on a fresh PC. GitHub's automatically generated source ZIP is not the portable app.
+1. Download and fully extract `NNVLA-v1.0.11-Portable-Windows-x64.zip` to a writable folder. [NNVLA v1.0.11 Portable Test Build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.11-portable)
+2. On each new Windows PC, run `Prepare this PC\Prepare this PC.exe` from the extracted folder. Approve the administrator prompt if asked and wait for **Ready**. Setup uses the included VLA service and signed driver offline.
+3. Open `NN VLA V1.0.11.exe` to host or join. The app and its `NN VLA Data` folder can be moved together. The Windows service and driver are installed once per PC.
 
 ## Implemented source
 
@@ -21,11 +23,20 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 The copied native backend still uses NNLL's `LanLauncherVLA` service identity, paths, elevation helper, and shared driver ownership records. This app must have its own native service build, package manifest, and owner checks before its requested **Remove VLA on exit** setting can be enabled. The setting is shown disabled in this development UI. Automatic deletion of NNLL's service would be unsafe.
 
-The portable EXE does **not** include the native service or driver yet. If an owned compatible service is already installed, the room paths can be exercised. A fresh PC cannot yet install VLA from this build. The app advertises version 1.0.11 and does not claim NNLL cross-app compatibility. When frozen, app settings and room state are stored in `NN VLA Data` beside the EXE; run it from a writable folder.
+The portable ZIP includes the offline setup tool. The app advertises version 1.0.11 and supports rooms between matching NN VLA clients. A clean-PC setup and two-PC room test remain outstanding.
 
 ## Build on Windows
 
-Use Windows x64 Python 3.15.0, then run `./build.ps1 -Python '<full path to python.exe>'`. The build uses `build-requirements.lock` with wheel hashes and produces `dist/NN VLA V<version>.exe` and `dist/manifest.json`. It bumps the patch version for each new build, embeds that version in the Windows resource, runs a packaged window and background worker smoke test, and removes superseded EXEs after success when they are not running. V1.0.11 is 79,516,649 bytes (75.8 MiB), reduced from the initial 210 MB package by collecting only the needed Qt modules and using Qt for image cropping. The exact V1.0.11 EXE passed a targeted Microsoft Defender scan with zero detections at signature `1.463.299.0`; its hash and smoke result are recorded in `dist/validation.json`. Native package assembly and two-PC validation under normal Windows security settings remain outstanding.
+Use Windows x64 Python 3.15.0 and PowerShell 7. Build the app, build the setup tool from `vendor/vla`, then package both into the portable ZIP.
+
+```powershell
+$python = 'C:\path\to\python.exe'
+.\build.ps1 -Python $python
+.\build-prepare-pc.ps1 -Python $python
+.\package-github.ps1
+```
+
+The app build installs dependencies from `build-requirements.lock`, writes the EXE and its smoke-test record under `dist/`, and bumps the patch version when rebuilding the same version. The packaging script verifies the native files and writes the portable and source ZIPs to `github-upload/`.
 
 ## Run from source
 
@@ -44,4 +55,4 @@ See [GITHUB_UPLOAD.md](GITHUB_UPLOAD.md) for the prepared source and preview rel
 
 ## Source and licences
 
-Network modules and QML assets derive from the No-Nonsense LAN Launcher source; see [SOURCE-PROVENANCE.md](SOURCE-PROVENANCE.md). The project licence is in [LICENSE](LICENSE). Font licences are under `src/lantool/qt/assets/fonts/`, and other notices and included licence texts are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). NNLL's native driver files are not included.
+Network modules and QML assets derive from the No-Nonsense LAN Launcher source. The project licence, native-package origin, and third-party notices are included. [Source provenance](SOURCE-PROVENANCE.md) · [Licence](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
