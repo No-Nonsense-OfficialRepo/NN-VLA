@@ -141,7 +141,5 @@ async def fetch_room_when_ready(address, port=47802, timeout=60, retry_interval=
         Stage.BEACON, Code.BEACON_UNREACHABLE,
         f'VLA connected, but room details could not be received from the Host at '
         f'{address}:{port} within {timeout:g} seconds. Keep the Host room open and '
-        f'check LAN access on the Host PC. Last connection error: {reason}.',
-        'Keep the Host room open. On the Host PC, allow Host.exe inbound TCP 47802 '
-        'through Windows Firewall and any third-party firewall, including on Public networks. '
-        'Then run Check this Host in Diagnostics.') from last_error
+        f'ask the Host to run Options > Complete setup. Last connection error: {reason}.',
+        'The host needs inbound TCP 47802 for room details.') from last_error

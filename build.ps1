@@ -1,4 +1,4 @@
-param([string]$Python = 'py')
+param([string]$Python = 'py', [switch]$KeepPrevious)
 
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
@@ -121,7 +121,7 @@ $validation = [ordered]@{
 }
 $validation | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'validation.json') -Encoding utf8
 Get-ChildItem -LiteralPath $out -File -Filter 'NN VLA*.exe' |
-    Where-Object { $_.Name -ne $exeName } |
+    Where-Object { -not $KeepPrevious -and $_.Name -ne $exeName } |
     ForEach-Object {
         try {
             Remove-Item -LiteralPath $_.FullName -ErrorAction Stop

@@ -15,6 +15,10 @@ $exe = Join-Path $package "$name.exe"
 $zipName = 'NN-VLA-Prepare-this-PC-Windows-x64.zip'
 $temporaryZip = Join-Path $stage $zipName
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
+$appManifest = Join-Path $output 'manifest.json'
+if (-not (Test-Path -LiteralPath $appManifest -PathType Leaf)) { throw 'Build NN VLA first.' }
+$setupManifest = Join-Path $stage 'app-manifest.json'
+Copy-Item -LiteralPath $appManifest -Destination $setupManifest
 
 $runtime = & $Python -c 'import struct, sys, PyInstaller; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} {struct.calcsize(chr(80)) * 8} {PyInstaller.__version__}", flush=True); print(sys.base_prefix)'
 if ($LASTEXITCODE -ne 0 -or $runtime[0] -ne '3.15.0 64 6.22.3') {
@@ -27,7 +31,8 @@ $buildArguments = @(
     '--workpath', (Join-Path $stage 'work'), '--specpath', $stage,
     '--exclude-module', 'PySide6', '--exclude-module', 'PIL', '--exclude-module', 'tkinter',
     '--icon', (Join-Path $source 'lantool\qt\assets\launcher-icon.ico'),
-    '--add-data', "$native;vendor/vla"
+    '--add-data', "$native;vendor/vla",
+    '--add-data', "$setupManifest;."
 )
 foreach ($dll in @('python3.dll', 'abi3t-compat\python3t.dll')) {
     $path = Join-Path $runtime[1] $dll

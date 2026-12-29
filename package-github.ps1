@@ -74,6 +74,12 @@ function Add-SetupEntries($archive, [string]$prefix) {
     $setup = [IO.Compression.ZipFile]::OpenRead($setupZip)
     try {
         if (-not $setup.GetEntry('Prepare this PC/Prepare this PC.exe')) { throw 'Setup ZIP is missing its EXE.' }
+        $appManifest = $setup.GetEntry('Prepare this PC/_internal/app-manifest.json')
+        if (-not $appManifest) { throw 'Setup ZIP is missing the app manifest.' }
+        $reader = [IO.StreamReader]::new($appManifest.Open())
+        try { $setupApp = $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+        if ($setupApp.sha256 -ne $hash) { throw 'Rebuild Prepare this PC for this version of NN VLA.' }
         foreach ($name in $nativeFiles) {
             $entry = $setup.GetEntry("Prepare this PC/_internal/vendor/vla/$name")
             if (-not $entry) { throw "Setup ZIP is missing $name." }

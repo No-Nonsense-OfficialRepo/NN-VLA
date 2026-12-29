@@ -1,4 +1,4 @@
-# NN VLA 1.0.11 portable preview
+# NN VLA 1.0.12 portable preview
 
 This is a Windows x64 development preview of the standalone No-Nonsense room UI.
 
@@ -7,7 +7,9 @@ This is a Windows x64 development preview of the standalone No-Nonsense room UI.
 - NNLL style profile picture crop, zoom, and pan. Name and picture changes propagate to connected peers.
 - The compact crop dialog and 13 px checkbox indicators fit the 320 × 320 starting window.
 
-The portable ZIP includes the room app and **Prepare this PC**, which installs the included native service and signed driver offline. On a new PC, extract the entire ZIP, run `Prepare this PC\Prepare this PC.exe`, and wait for **Ready** before opening NN VLA. The app and data folder can move together. The Windows service and driver are installed once per PC. Automatic removal is disabled because this preview shares the service with NN LAN Launcher.
+On a new PC or after moving the app, extract the full ZIP and open **Options → Complete setup**. Review the results and approve the changes when prompted. Setup can install the service and signed driver offline, start the service and update firewall rules for this copy. Keep the **Prepare this PC** folder with the app.
+
+The roster checks peer paths immediately and in parallel. It shows the route from this PC and the measured round-trip time. Relayed peers are checked more often. Direct connections depend on both networks.
 
 The app and setup executable are unsigned. The app passed its packaged window smoke test. Setup verified the bundled signed driver and reached an existing VLA service. Fresh-PC installation and a two-PC Host/Join test remain unverified.
 

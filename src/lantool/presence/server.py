@@ -12,6 +12,7 @@ class PresenceServer:
     def __init__(self, host="0.0.0.0", port=DEFAULT_PORT, on_change=None, *, admission=None,
                  host_name="", host_avatar=""):
         self.host, self.port = host, port
+        self._peer_nodes = {}
         self.host_profile = {"name": host_name, "avatar": host_avatar}
         self.state = PresenceState()
         self.writers: dict[str, asyncio.StreamWriter] = {}
@@ -158,6 +159,12 @@ class PresenceServer:
                     self._dirty.set()
             writer.close()
 
+    def set_peer_nodes(self, nodes):
+        """Publish the controller's IP-to-node map with the next roster."""
+        if nodes != self._peer_nodes:
+            self._peer_nodes = nodes
+            self._dirty.set()
+
     async def _broadcaster(self):
         while True:
             await self._dirty.wait()
@@ -170,6 +177,8 @@ class PresenceServer:
                 peer = self.writers.get(player['player_id'])
                 address = peer.get_extra_info('peername') if peer else None
                 player['ip'] = str(address[0]) if address else ''
+                if player['ip'] in self._peer_nodes:
+                    player['node_id'] = self._peer_nodes[player['ip']]
                 latency = self.latencies.get(player['player_id'])
                 player['ping_ms'] = latency[0] if latency and time.monotonic() - latency[1] < TIMEOUT_S else None
             hashes = {p['player_id']: self._avatar_hash(p['avatar']) for p in players}

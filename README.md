@@ -4,9 +4,9 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 ## Download a test build
 
-1. Download and fully extract `NNVLA-v1.0.11-Portable-Windows-x64.zip` to a writable folder. [NNVLA v1.0.11 Portable Test Build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.11-portable)
-2. On each new Windows PC, run `Prepare this PC\Prepare this PC.exe` from the extracted folder. Approve the administrator prompt if asked and wait for **Ready**. Setup uses the included VLA service and signed driver offline.
-3. Open `NN VLA V1.0.11.exe` to host or join. The app and its `NN VLA Data` folder can be moved together. The Windows service and driver are installed once per PC.
+Download the Windows x64 portable ZIP and extract it to a writable folder. [NN VLA v1.0.12 test build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.12)
+
+Open `NN VLA V1.0.12.exe` and choose **Options → Complete setup**. Review the checks and choose **Apply** when prompted. Keep the app, `NN VLA Data` and `Prepare this PC` together when moving folders. Repeat setup after moving the EXE. [Setup guide](PREPARE-PC.md)
 
 ## Implemented source
 
@@ -23,7 +23,7 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 The copied native backend still uses NNLL's `LanLauncherVLA` service identity, paths, elevation helper, and shared driver ownership records. This app must have its own native service build, package manifest, and owner checks before its requested **Remove VLA on exit** setting can be enabled. The setting is shown disabled in this development UI. Automatic deletion of NNLL's service would be unsafe.
 
-The portable ZIP includes the offline setup tool. The app advertises version 1.0.11 and supports rooms between matching NN VLA clients. A clean-PC setup and two-PC room test remain outstanding.
+Use the same NN VLA version on both PCs. A clean-PC setup and two-PC room test remain outstanding.
 
 ## Build on Windows
 

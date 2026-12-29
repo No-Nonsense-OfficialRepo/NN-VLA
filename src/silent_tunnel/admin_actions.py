@@ -407,12 +407,12 @@ def _allow_unelevated_read(path: Path) -> None:
                    check=True, capture_output=True, timeout=15)
 
 
-def run_admin_child(payload_path: str) -> int:
+def run_admin_child(payload_path: str, *, handler=_run_action) -> int:
     """Entry point used only by the re-launched process after UAC approval."""
     try:
         path = Path(payload_path).resolve(strict=True)
         payload = json.loads(path.read_text(encoding="utf-8"))
-        details = _run_action(payload) or {}
+        details = handler(payload) or {}
         result = {"ok": True, "error": "", **details}
     except Exception as exc:
         result = {"ok": False, "error": str(exc)[:1000]}
@@ -425,12 +425,12 @@ def run_admin_child(payload_path: str) -> int:
     return 0 if result["ok"] else 1
 
 
-def run_elevated(action: str, **arguments) -> dict:
+def run_elevated(action: str, *, handler=_run_action, **arguments) -> dict:
     """Run one allow-listed operation in this app with a visible UAC consent prompt."""
     if os.name != "nt":
         raise RuntimeError("This operation requires Windows administrator rights.")
     if ctypes.windll.shell32.IsUserAnAdmin():
-        details = _run_action({"action": action, **arguments}) or {}
+        details = handler({"action": action, **arguments}) or {}
         return {"ok": True, "error": "", **details}
     # The unelevated process and the UAC-elevated process may run under
     # different Windows accounts. A per-user temp directory can therefore be
@@ -441,7 +441,9 @@ def run_elevated(action: str, **arguments) -> dict:
                                      dir=os.environ.get("SystemRoot", r"C:\Windows") + r"\Temp") as directory:
         payload_path = Path(directory) / "request.json"
         result_path = Path(directory) / "result.json"
-        helper = helper_executable()
+        # A standalone setup tool must dispatch its own actions, even if another
+        # launcher helper happens to be in the same directory.
+        helper = helper_executable() if handler is _run_action else None
         request = {"action": action, **arguments, "result_path": str(result_path)}
         if helper:
             # The helper is a different exe; tell it which launcher asked (it validates this).

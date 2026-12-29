@@ -89,6 +89,9 @@ class LocalClient:
     def networks(self) -> list:
         return self._call("GET", "/network") or []
 
+    def peers(self) -> list:
+        return self._call("GET", "/peer") or []
+
     def network(self, nwid: str):
         nwid = nwid.lower()
         for net in self.networks():

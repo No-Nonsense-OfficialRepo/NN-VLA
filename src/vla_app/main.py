@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6 import QtSvg  # noqa: F401 - registers SVG support with Qt
 
 from vla_app.backend import APP_DIR, Backend
@@ -38,7 +38,13 @@ def main() -> int:
     app.setFont(QFont("Inter"))
     icon = QIcon(str(qml_root.parent / "assets" / "launcher-icon.ico"))
     app.setWindowIcon(icon)
-    backend = Backend()
+    try:
+        backend = Backend()
+    except OSError as exc:
+        if self_test:
+            raise
+        QMessageBox.critical(None, "NN VLA", "Extract NN VLA to a writable folder and try again.\n" + str(exc))
+        return 1
     app.aboutToQuit.connect(backend.close)
     engine = QQmlApplicationEngine()
     warnings = []

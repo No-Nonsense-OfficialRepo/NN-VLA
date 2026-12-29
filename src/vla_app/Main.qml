@@ -21,6 +21,12 @@ ApplicationWindow {
     property real cropX: .5
     property real cropY: .5
 
+    function checkPC(complete) {
+        diagnosticPopup.askToPrepare = complete
+        backend.runDiagnostics(complete)
+        diagnosticPopup.open()
+    }
+
     Rectangle { anchors.fill: parent; color: NN.Theme.dark;
                 border.width: 1; border.color: NN.Theme.border }
 
@@ -95,6 +101,9 @@ ApplicationWindow {
                 NN.GUButton { text: "Join"; iconName: "connect"; primary: true;
                               Layout.fillWidth: true; Layout.preferredHeight: 40;
                               onClicked: backend.show("join") }
+                NN.GUButton { text: "Check PC"; iconName: "search";
+                              Layout.fillWidth: true; Layout.preferredHeight: 38;
+                              onClicked: window.checkPC(false) }
                 }
             }
 
@@ -115,6 +124,9 @@ ApplicationWindow {
                               Layout.fillWidth: true; Layout.preferredHeight: 38;
                               enabled: !s.busy;
                               onClicked: s.connected ? backend.leaveRoom() : backend.openRoom(requirePassword.checked ? hostPassword.text : "") }
+                NN.GUButton { text: "Check PC"; iconName: "search"; visible: s.roomError;
+                              Layout.fillWidth: true; Layout.preferredHeight: 36;
+                              onClicked: window.checkPC(false) }
                 RowLayout { Layout.fillWidth: true; visible: !s.connected; spacing: 10
                     CheckBox { id: requirePassword; objectName: "passwordCheck";
                         text: "Password"; palette.windowText: NN.Theme.paper
@@ -174,6 +186,9 @@ ApplicationWindow {
                               enabled: !s.busy;
                               onClicked: s.connected ? backend.leaveRoom() :
                                          s.roomError ? backend.retryJoin() : backend.findHost() }
+                NN.GUButton { text: "Check PC"; iconName: "search"; visible: s.roomError;
+                              Layout.fillWidth: true; Layout.preferredHeight: 36;
+                              onClicked: window.checkPC(false) }
                 RowLayout { Layout.fillWidth: true; spacing: 10; visible: !s.connected
                     NN.GUField { id: roomKeyField; Layout.fillWidth: true;
                                  placeholderText: "Room key";
@@ -236,9 +251,15 @@ ApplicationWindow {
                                   cropZoom.value = 1
                                   cropPopup.open()
                               } }
-                NN.GUButton { text: "Network Diagnostic"; iconName: "search";
-                              Layout.fillWidth: true; Layout.preferredHeight: 42;
-                              onClicked: { backend.runDiagnostics(); diagnosticPopup.open() } }
+                RowLayout { Layout.fillWidth: true; spacing: 5
+                    NN.GUButton { text: "Check PC"; iconName: "search";
+                                  Layout.fillWidth: true; Layout.preferredHeight: 38;
+                                  onClicked: window.checkPC(false) }
+                    NN.GUButton { text: "Complete setup"; iconName: "prepare-vla";
+                                  objectName: "completeSetup"; primary: true;
+                                  Layout.fillWidth: true; Layout.preferredHeight: 38;
+                                  enabled: !s.busy; onClicked: window.checkPC(true) }
+                }
                 NN.GUButton { text: "Blocked users"; iconName: "lock";
                               visible: s.role === "host";
                               Layout.fillWidth: true; Layout.preferredHeight: 42;
@@ -388,7 +409,7 @@ ApplicationWindow {
             ScrollBar.vertical: ScrollBar {}
             delegate: NN.Panel {
                 required property var modelData
-                width: ListView.view.width; height: 40
+                width: ListView.view.width; height: 46
                 RowLayout { anchors.fill: parent; anchors.margins: 4; spacing: 4
                     Rectangle { Layout.preferredWidth: 22; Layout.preferredHeight: 22;
                                 color: NN.Theme.insetPanel; radius: 3; clip: true
@@ -407,10 +428,16 @@ ApplicationWindow {
                                   Layout.fillWidth: true; elide: Text.ElideRight;
                                   font.family: NN.Theme.code; normalColor: NN.Theme.muted;
                                   font.pixelSize: NN.Theme.typeSmall }
-                    NN.GText { text: modelData.ping_ms === null || modelData.ping_ms === undefined ? "—" : modelData.ping_ms + " ms";
-                               Layout.preferredWidth: 42; color: NN.Theme.green;
-                               font.pixelSize: NN.Theme.typeSmall;
-                               horizontalAlignment: Text.AlignRight }
+                    ColumnLayout { Layout.preferredWidth: 59; spacing: 0
+                        NN.GText { text: modelData.route || "Checking";
+                                   Layout.fillWidth: true; horizontalAlignment: Text.AlignRight;
+                                   color: modelData.route === "Direct" ? NN.Theme.green :
+                                          modelData.route === "Relayed" ? NN.Theme.warning : NN.Theme.muted;
+                                   font.pixelSize: NN.Theme.typeSmall }
+                        NN.GText { text: modelData.ping_ms === null || modelData.ping_ms === undefined ? "—" : modelData.ping_ms + " ms";
+                                   visible: modelData.route !== "You"; Layout.fillWidth: true;
+                                   font.pixelSize: NN.Theme.typeSmall; horizontalAlignment: Text.AlignRight }
+                    }
                     NN.GUButton { text: "Kick"; iconName: "close"; iconOnly: true;
                                   visible: s.role === "host" && !modelData.is_host;
                                   Layout.preferredWidth: 24; Layout.preferredHeight: 24;
@@ -493,25 +520,63 @@ ApplicationWindow {
         }
     }
 
-    Popup { id: diagnosticPopup; anchors.centerIn: parent; width: 290; height: 265;
+    Popup { id: diagnosticPopup; objectName: "diagnosticPopup";
+            property bool askToPrepare: false
+            anchors.centerIn: parent; width: 290; height: Math.min(490, window.height - 30);
             modal: true; focus: true; background: NN.ChamferPopup {}
+        Connections {
+            target: backend
+            function onChanged() {
+                if (diagnosticPopup.visible && diagnosticPopup.askToPrepare && !s.checking) {
+                    diagnosticPopup.askToPrepare = false
+                    if (s.needsSetup && !s.busy) setupConsent.open()
+                }
+            }
+        }
         ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 7
-            NN.GText { text: "Network Diagnostic"; font.family: NN.Theme.heading;
+            NN.GText { text: s.completeSetup ? "Complete setup" : "Check PC"; font.family: NN.Theme.heading;
                        font.pixelSize: NN.Theme.typeSection }
-            ListView { Layout.fillWidth: true; Layout.fillHeight: true;
+            ListView { id: checks; Layout.fillWidth: true; Layout.fillHeight: true;
+                       ScrollBar.vertical: ScrollBar {}
                        model: s.diagnostic || []; clip: true; spacing: 10
                 delegate: Column { required property var modelData;
                     width: ListView.view.width; spacing: 3
-                    NN.GText { text: modelData.title; font.weight: Font.DemiBold }
+                    NN.GText { text: modelData.title; font.weight: Font.DemiBold;
+                               width: parent.width; elide: Text.ElideRight }
                     NN.GText { text: modelData.detail; color: NN.Theme.muted;
                                width: parent.width; wrapMode: Text.WordWrap }
                 }
             }
             RowLayout { Layout.fillWidth: true
-                NN.GUButton { text: "Check again"; Layout.fillWidth: true;
-                              onClicked: backend.runDiagnostics() }
+                NN.GUButton { text: s.needsSetup ? "Prepare PC" : "Check again";
+                              Layout.fillWidth: true; primary: s.needsSetup;
+                              enabled: !s.checking && !s.busy;
+                              onClicked: {
+                                  if (s.needsSetup) setupConsent.open()
+                                  else window.checkPC(s.completeSetup)
+                              } }
                 NN.GUButton { text: "Close"; Layout.fillWidth: true;
                               onClicked: diagnosticPopup.close() }
+            }
+        }
+    }
+
+    Popup { id: setupConsent; objectName: "setupConsent"; anchors.centerIn: parent;
+            width: 290; height: 265; modal: true; focus: true; background: NN.ChamferPopup {}
+        ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 8
+            NN.GText { text: "Prepare this PC?"; font.family: NN.Theme.heading;
+                       font.pixelSize: NN.Theme.typeSection }
+            NN.GText { Layout.fillWidth: true; wrapMode: Text.WordWrap;
+                       text: "Install or start the VLA service and signed driver as needed. Allow this account to use VLA and update firewall rules for this copy."
+                       font.pixelSize: NN.Theme.typeSmall }
+            NN.GText { Layout.fillWidth: true; wrapMode: Text.WordWrap;
+                       text: "Windows may ask for administrator approval. Your network can still require a relay."
+                       color: NN.Theme.muted; font.pixelSize: NN.Theme.typeSmall }
+            Item { Layout.fillHeight: true }
+            RowLayout { Layout.fillWidth: true
+                NN.GUButton { text: "Cancel"; Layout.fillWidth: true; onClicked: setupConsent.close() }
+                NN.GUButton { text: "Apply"; primary: true; Layout.fillWidth: true;
+                              onClicked: { setupConsent.close(); backend.preparePC() } }
             }
         }
     }

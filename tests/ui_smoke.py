@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 temporary = tempfile.TemporaryDirectory(prefix="nn-vla-ui-")
@@ -15,7 +16,8 @@ os.environ["SILENT_TUNNEL_HOME"] = str(Path(temporary.name) / "tunnel")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from PySide6.QtCore import Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QFontDatabase  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuickControls2 import QQuickStyle  # noqa: E402
@@ -41,6 +43,26 @@ for screen in ("host", "options", "join", "options", "start"):
     backend.show(screen)
     app.processEvents()
     assert backend.state["screen"] == screen
+backend.show("options")
+app.processEvents()
+setup = window.findChild(QObject, "completeSetup")
+consent = window.findChild(QObject, "setupConsent")
+diagnostic = window.findChild(QObject, "diagnosticPopup")
+assert setup.property("visible") and setup.property("enabled")
+with patch("vla_app.pc_setup.check_pc", return_value=([{"title": "Setup needed", "detail": "Test"}], True)), \
+        patch("vla_app.pc_setup.occupied_ports", return_value=[]), \
+        patch.object(backend, "_run_setup") as repair:
+    setup.clicked.emit()
+    for _ in range(50):
+        QTest.qWait(20)
+        if consent.property("visible"):
+            break
+    assert diagnostic.property("visible") and consent.property("visible")
+    assert backend.state["needsSetup"] and not backend.state["checking"]
+    consent.close()
+    diagnostic.close()
+    repair.assert_not_called()
+backend.show("start")
 QTimer.singleShot(750, app.quit)
 app.exec()
 if len(sys.argv) > 1:

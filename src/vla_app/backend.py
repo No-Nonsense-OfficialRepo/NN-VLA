@@ -5,9 +5,11 @@ import asyncio
 import base64
 import concurrent.futures
 import json
+import ipaddress
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -28,6 +30,8 @@ from lantool.presence.client import PresenceClient
 from lantool.presence.server import PresenceServer
 from lantool.trust.signing import generate_keypair
 from silent_tunnel import Tunnel, format_room_code, parse_room_code
+from silent_tunnel.errors import InstallError, ServiceError
+from vla_app import pc_setup
 
 
 PORT_PING = 47808
@@ -82,7 +86,8 @@ class Backend(QObject):
                        "busy": False, "roomError": False, "status": "Ready", "roomKey": "",
                        "players": [], "blacklist": [], "approval": None,
                        "hostChoices": [], "passwordPrompt": False,
-                       "diagnostic": [], "name": self._settings["name"],
+                       "diagnostic": [], "checking": False, "needsSetup": False, "completeSetup": False,
+                       "name": self._settings["name"],
                        "avatar": self._settings["avatar"],
                        "wipeOnExit": self._settings["wipe_on_exit"],
                        "preview": False}
@@ -99,6 +104,9 @@ class Backend(QObject):
         self._listener = None
         self._ping_server = None
         self._ping_task = None
+        self._ping_wake = asyncio.Event()
+        self._peer_results = {}
+        self._local_ip = ""
         self._password_waiter = None
         self._selected_beacon = None
         self._last_join_mode = "auto"
@@ -146,7 +154,10 @@ class Backend(QObject):
                     "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
                     encoding="utf-8",
                 )
-                values = {"busy": False, "status": str(exc)}
+                message = str(exc) or type(exc).__name__
+                if isinstance(exc, InstallError):
+                    message = "Open Check PC and choose Prepare PC. " + message
+                values = {"busy": False, "status": message}
                 if room_action:
                     values["roomError"] = True
                 self._emit(**values)
@@ -238,7 +249,7 @@ class Backend(QObject):
 
     @Slot(str)
     def openRoom(self, password):
-        if self._state["busy"] or self._state["connected"]:
+        if self._state["busy"] or self._state["checking"] or self._state["connected"]:
             return
         self._apply({"busy": True, "role": "host", "roomError": False,
                      "status": "Opening room…"})
@@ -271,9 +282,9 @@ class Backend(QObject):
                                        pc_name=self._pc_name, admission=self._admission,
                                        presence_port=self._presence_server.port)
             await self._host_room.start()
-            await self._start_ping()
+            await self._start_ping(status.ip)
             self._emit(busy=False, connected=True, roomError=False, status="Room open",
-                       roomKey=format_room_code(room.network_id), players=[])
+                       roomKey=format_room_code(room.network_id))
         except Exception:
             await self._stop_services()
             await asyncio.to_thread(self._tunnel.close_room)
@@ -285,16 +296,33 @@ class Backend(QObject):
                    blacklist=snapshot.get("blacklist", []))
 
     def _host_roster(self, _counts, players):
-        self._roster = players
+        self._update_roster(players)
         host = {"player_id": "host", "name": self._settings["name"],
                 "avatar": self._settings["avatar"],
                 "ip": self._room.host_ip if self._room else "", "ping_ms": 0,
                 "is_host": True}
-        self._emit(players=[host, *players])
+        self._show_players(host)
+
+    def _update_roster(self, players):
+        if {p.get("ip") for p in self._roster} != {p.get("ip") for p in players}:
+            self._ping_wake.set()
+        self._roster = players
+
+    def _show_players(self, host):
+        players = [dict(player) for player in [host, *self._roster]]
+        for player in players:
+            ip = player.get("ip")
+            if ip and ip == self._local_ip:
+                player.update(ping_ms=0, route="You")
+            elif ip in self._peer_results:
+                player.update(self._peer_results[ip])
+            elif ip:
+                player.update(ping_ms=None, route="Checking")
+        self._emit(players=players)
 
     @Slot()
     def findHost(self):
-        if self._state["busy"] or self._state["connected"]:
+        if self._state["busy"] or self._state["checking"] or self._state["connected"]:
             return
         self._last_join_mode = "auto"
         self._apply({"busy": True, "role": "join", "roomError": False,
@@ -312,7 +340,7 @@ class Backend(QObject):
         finally:
             listener.close()
         if not found:
-            raise RuntimeError("No LAN host found. Try a room key.")
+            raise RuntimeError("No LAN host found. Use the room key or run Check PC on both PCs.")
         choices = list(found.values())
         if len(choices) > 1:
             self._choices = choices
@@ -333,7 +361,7 @@ class Backend(QObject):
 
     @Slot(str)
     def joinKey(self, text):
-        if self._state["busy"] or self._state["connected"]:
+        if self._state["busy"] or self._state["checking"] or self._state["connected"]:
             return
         try:
             network_id = parse_room_code(text)
@@ -359,6 +387,7 @@ class Backend(QObject):
             status = await asyncio.to_thread(self._tunnel.wait_connected, network_id, 60)
             if not status.connected:
                 raise RuntimeError(status.message)
+            self._emit(status="Checking the host’s room details…")
             beacon = await fetch_room_when_ready(status.host_ip, timeout=30)
             if beacon.get("net_id") != network_id:
                 raise RuntimeError("The Host returned a different room key.")
@@ -373,7 +402,7 @@ class Backend(QObject):
         compatible, _, message, _ = check(beacon.get("version"), proto_of(beacon),
                                            __version__, __proto__)
         if not compatible:
-            raise RuntimeError(message)
+            raise RuntimeError(f"{message} Use the same NN VLA version on both PCs.")
         try:
             if not already_joined:
                 await asyncio.to_thread(self._tunnel.begin_join, beacon["net_id"])
@@ -391,7 +420,8 @@ class Backend(QObject):
                                                  action="bind", token=access.token)
                 if result.get("status") != "allowed":
                     raise RuntimeError("Host could not activate protected room access.")
-            self._room = beacon
+            self._room = {**beacon, "host_zt": status.host_ip}
+            self._emit(status="Connecting to the host’s player list…")
             self._presence_client = PresenceClient(self._client_identity[1][:64],
                                                     self._settings["name"], status.host_ip,
                                                     port=beacon.get("presence_port", 47800),
@@ -400,8 +430,11 @@ class Backend(QObject):
                                                     on_kicked=lambda: asyncio.create_task(self._kicked()))
             self._presence_client.start()
             await self._presence_client.subscribe_players()
-            await asyncio.wait_for(self._presence_client.connected.wait(), 10)
-            await self._start_ping()
+            try:
+                await asyncio.wait_for(self._presence_client.connected.wait(), 20)
+            except asyncio.TimeoutError:
+                raise RuntimeError("The host did not answer on TCP 47800. Ask the host to run Check PC.") from None
+            await self._start_ping(status.ip)
             self._emit(busy=False, connected=True, roomError=False,
                        status="Connected to room",
                        roomKey=format_room_code(beacon["net_id"]))
@@ -446,14 +479,14 @@ class Backend(QObject):
             self._apply({"passwordPrompt": False})
 
     def _client_roster(self, players):
-        self._roster = players
+        self._update_roster(players)
         host_ip = self._room.get("host_zt", "") if isinstance(self._room, dict) else ""
         host_profile = self._presence_client.host_profile if self._presence_client else {}
         host = {"player_id": "host",
                 "name": host_profile.get("name") or (self._room.get("pc_name", "Host") if isinstance(self._room, dict) else "Host"),
                 "avatar": host_profile.get("avatar", ""),
                 "ip": host_ip, "ping_ms": None, "is_host": True}
-        self._emit(players=[host, *players])
+        self._show_players(host)
 
     async def _kicked(self):
         await self._leave()
@@ -482,6 +515,8 @@ class Backend(QObject):
         if self._ping_task:
             self._ping_task.cancel()
             self._ping_task = None
+        self._local_ip = ""
+        self._peer_results.clear()
         if self._ping_server:
             self._ping_server.close()
             await self._ping_server.wait_closed()
@@ -545,11 +580,16 @@ class Backend(QObject):
         if self._admission:
             self._loop.call_soon_threadsafe(self._admission.decide, request_id, allow)
 
-    async def _start_ping(self):
+    async def _start_ping(self, local_ip):
+        self._local_ip = local_ip
+        if self._tunnel.hosting:
+            self._host_roster(None, self._roster)
+        else:
+            self._client_roster(self._roster)
         try:
             self._ping_server = await asyncio.start_server(self._ping_reply, "0.0.0.0", PORT_PING)
         except OSError:
-            return
+            self._ping_server = None
         self._ping_task = asyncio.create_task(self._ping_loop())
 
     async def _ping_reply(self, reader, writer):
@@ -562,67 +602,172 @@ class Backend(QObject):
         finally:
             writer.close()
 
-    async def _ping_loop(self):
-        while True:
-            await asyncio.sleep(5)
-            players = [dict(p) for p in self._roster]
-            if isinstance(self._room, dict):
-                players.insert(0, {"player_id": "host", "name": self._room.get("pc_name", "Host"),
-                                   "ip": self._room.get("host_zt", ""), "avatar": "",
-                                   "is_host": True, "ping_ms": None})
-            elif self._room:
-                players.insert(0, {"player_id": "host", "name": self._settings["name"],
-                                   "ip": self._room.host_ip, "avatar": self._settings["avatar"],
-                                   "is_host": True, "ping_ms": 0})
-            for player in players:
-                ip = player.get("ip")
-                if not ip or (self._tunnel.hosting and player.get("is_host")):
-                    continue
-                stamp = time.monotonic()
-                try:
-                    reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, PORT_PING), 2)
-                    nonce = secrets.token_bytes(8)
-                    writer.write(nonce)
-                    await writer.drain()
-                    reply = await asyncio.wait_for(reader.readexactly(8), 2)
-                    writer.close()
-                    player["ping_ms"] = round((time.monotonic() - stamp) * 1000) if reply == nonce else None
-                except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
-                    player["ping_ms"] = None
-            self._emit(players=players)
+    async def _probe_peer(self, ip):
+        writer = None
+        stamp = time.monotonic()
+        try:
+            async with asyncio.timeout(2):
+                reader, writer = await asyncio.open_connection(ip, PORT_PING)
+                nonce = secrets.token_bytes(8)
+                writer.write(nonce)
+                await writer.drain()
+                if await reader.readexactly(8) == nonce:
+                    return round((time.monotonic() - stamp) * 1000)
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+            return None
+        finally:
+            if writer:
+                writer.close()
 
-    @Slot()
-    def runDiagnostics(self):
-        self._apply({"diagnostic": [{"title": "Checking network", "detail": "Please wait…"}]})
+    def _peer_paths(self, room, addresses, nodes):
+        """Match overlay addresses to this PC's own peer table, never the host's RTT."""
+        local = self._tunnel.local
+        if not isinstance(room, dict):
+            nodes = {}
+            for member in local.controller_members(room.network_id):
+                for address in (member.get("config") or {}).get("ipAssignments", []):
+                    ip = str(address).split("/")[0]
+                    if ip in addresses:
+                        nodes[ip] = str(member.get("nodeId") or "").lower()
+        peers = {p["address"]: p for p in local.peers() if p.get("address")}
+        paths = {ip: any(path.get("active") for path in peers[node].get("paths", []))
+                 for ip, node in nodes.items() if node in peers}
+        return paths, nodes
+
+    async def _ping_loop(self):
+        # Generate real room traffic promptly to help the service discover UDP paths.
+        # Keep probes independent so one slow guest cannot delay everyone else.
+        while self._room:
+            self._ping_wake.clear()
+            room = self._room
+            subnet = ipaddress.IPv4Network(f"{self._local_ip}/24", strict=False)
+            addresses = set()
+            nodes = {}
+            for player in self._roster:
+                try:
+                    ip = ipaddress.IPv4Address(player.get("ip"))
+                except ValueError:
+                    continue
+                if ip not in subnet or str(ip) == self._local_ip:
+                    continue
+                addresses.add(str(ip))
+                if isinstance(player.get("node_id"), str):
+                    nodes[str(ip)] = player["node_id"]
+            if isinstance(room, dict):
+                addresses.add(room["host_zt"])
+                nodes[room["host_zt"]] = room["net_id"][:10]
+            if addresses:
+                limit = asyncio.Semaphore(12)
+
+                async def probe(ip):
+                    async with limit:
+                        return await self._probe_peer(ip)
+
+                targets = sorted(addresses)
+                replies = await asyncio.gather(*(probe(ip) for ip in targets))
+                try:
+                    paths, nodes = await asyncio.to_thread(self._peer_paths, room, addresses, nodes)
+                except ServiceError:
+                    paths = {}
+                if self._room is not room:
+                    return
+                if self._presence_server:
+                    self._presence_server.set_peer_nodes(nodes)
+                self._peer_results = {}
+                for ip, latency in zip(targets, replies):
+                    if paths.get(ip):
+                        route = "Direct"
+                    elif latency is None:
+                        route = "No reply"
+                    elif ip in paths:
+                        route = "Relayed"
+                    else:
+                        route = "Unknown"
+                    self._peer_results[ip] = {"route": route, "ping_ms": latency}
+                if isinstance(room, dict):
+                    self._client_roster(self._roster)
+                else:
+                    self._host_roster(None, self._roster)
+            else:
+                self._peer_results.clear()
+                if self._presence_server:
+                    self._presence_server.set_peer_nodes({})
+            delay = 2 if any(p["route"] == "Relayed" for p in self._peer_results.values()) else 5
+            try:
+                await asyncio.wait_for(self._ping_wake.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
+
+    @Slot(bool)
+    def runDiagnostics(self, complete):
+        if self._state["checking"]:
+            return
+        self._apply({"checking": True, "needsSetup": False, "completeSetup": complete,
+                     "diagnostic": [{"title": "Checking this PC", "detail": "Please wait…"}]})
         self._submit(self._diagnose())
 
-    async def _diagnose(self):
-        from silent_tunnel import installer
+    @Slot()
+    def preparePC(self):
+        if self._state["checking"] or self._state["busy"]:
+            return
+        self._apply({"checking": True, "needsSetup": False,
+                     "diagnostic": [{"title": "Preparing this PC", "detail": "Approve the Windows prompt if asked."}]})
+        self._submit(self._diagnose(repair=True))
+
+    def _run_setup(self):
+        helper = pc_setup.setup_exe()
+        if not helper.is_file():
+            raise RuntimeError("Extract the full ZIP. Keep the Prepare this PC folder beside NN VLA.")
+        result = subprocess.run([str(helper), "--guided", "--app", sys.executable],
+                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode:
+            message = result.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(message or "Setup stopped. Open Prepare this PC to see the error.")
+
+    async def _diagnose(self, repair=False):
         rows = []
-        installed = await asyncio.to_thread(installer.is_installed)
-        rows.append({"title": "VLA service", "detail": "Installed and package verified" if installed else "Missing or not owned by the NNLL backend"})
+        needs_setup = False
+        app = Path(sys.executable) if getattr(sys, "frozen", False) else None
         try:
-            service = await asyncio.to_thread(self._tunnel.local.status)
-            rows.append({"title": "Local VLA API", "detail": "Responding · " + str(service.get("address", "no node ID"))})
+            if repair:
+                await asyncio.to_thread(self._run_setup)
+            rows, needs_setup = await asyncio.to_thread(pc_setup.check_pc, app)
+            if app and not pc_setup.setup_exe().is_file():
+                rows.insert(0, {"title": "Setup tool missing", "detail": "Extract the full ZIP beside this app."})
+                needs_setup = False
+            if not self._room and not self._state["busy"]:
+                ports = await asyncio.to_thread(pc_setup.occupied_ports)
+                if ports:
+                    rows.append({"title": "Ports in use", "detail": ", ".join(ports) +
+                                 ". Close other room apps and check again."})
+                else:
+                    rows.append({"title": "Room ports", "detail": "Available"})
+            lan = _lan_ip()
+            rows.append({"title": "Local network", "detail": lan or "No IPv4 route. Check Wi-Fi or Ethernet."})
+            if self._room:
+                network_id = self._room["net_id"] if isinstance(self._room, dict) else self._room.network_id
+                status = await asyncio.to_thread(self._tunnel.status, network_id)
+                rows.append({"title": "Room", "detail": status.message})
+                if not self._ping_server:
+                    rows.append({"title": "Ping unavailable", "detail": "TCP 47808 is in use. Close other room apps."})
+                for player in self._state["players"]:
+                    route = player.get("route", "Checking")
+                    if route == "You":
+                        continue
+                    latency = player.get("ping_ms")
+                    detail = f"{player.get('ip', '')} · {route}"
+                    if latency is not None:
+                        detail += f" · {latency} ms"
+                    rows.append({"title": player.get("name") or "Peer", "detail": detail})
+            elif self._state["roomError"]:
+                rows.insert(0, {"title": "Last room attempt", "detail": self._state["status"]})
+            if any(p.get("route") == "Relayed" for p in self._state["players"]):
+                rows.append({"title": "Relayed peer", "detail": "Check both PCs. Try another network or host if relay persists."})
         except Exception as exc:
-            rows.append({"title": "Local VLA API", "detail": str(exc)})
-        rows.append({"title": "LAN address", "detail": _lan_ip() or "No LAN address found"})
-        rows.append({"title": "Room", "detail": self._state["roomKey"] or "No active room"})
-        if self._room:
-            network_id = self._room.network_id if hasattr(self._room, "network_id") else self._room["net_id"]
-            status = await asyncio.to_thread(self._tunnel.status, network_id)
-            rows.append({"title": "VLA adapter", "detail": status.message})
-            if isinstance(self._room, dict):
-                host_ip = self._room.get("host_zt", "")
-                if host_ip:
-                    try:
-                        reader, writer = await asyncio.wait_for(asyncio.open_connection(host_ip, 47802), 3)
-                        writer.close()
-                        rows.append({"title": "Host metadata port", "detail": host_ip + ":47802 reachable"})
-                    except (OSError, asyncio.TimeoutError):
-                        rows.append({"title": "Host metadata port", "detail": host_ip + ":47802 unreachable"})
-        rows.append({"title": "Peer ping", "detail": "TCP 47808 on the VLA IP; a dash means the peer did not answer."})
-        self._emit(diagnostic=rows)
+            rows.insert(0, {"title": "Setup failed" if repair else "Check failed",
+                            "detail": str(exc) or type(exc).__name__})
+            needs_setup = repair
+        self._emit(diagnostic=rows, checking=False, needsSetup=needs_setup)
 
     def close(self):
         if self._closed:
