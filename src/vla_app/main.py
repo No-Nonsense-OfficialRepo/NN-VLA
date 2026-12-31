@@ -43,7 +43,7 @@ def main() -> int:
     except OSError as exc:
         if self_test:
             raise
-        QMessageBox.critical(None, "NN VLA", "Extract NN VLA to a writable folder and try again.\n" + str(exc))
+        QMessageBox.critical(None, "NN VLA", f"NN VLA could not open its data folder.\n{APP_DIR}\n{exc}")
         return 1
     app.aboutToQuit.connect(backend.close)
     engine = QQmlApplicationEngine()

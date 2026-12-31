@@ -16,6 +16,7 @@ import time
 import traceback
 from concurrent.futures.thread import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from PySide6.QtCore import QBuffer, QIODevice, QObject, Property, Signal, Slot, Qt, QUrl
 from PySide6.QtGui import QImageReader
@@ -44,9 +45,26 @@ def _app_dir() -> Path:
     override = os.environ.get("NN_VLA_DATA")
     if override:
         return Path(override)
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "NN VLA Data"
-    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NN VLA"
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "NN VLA"
+    if not getattr(sys, "frozen", False):
+        return local
+
+    folder = Path(sys.executable).resolve().parent
+    # Use per-user storage even when an administrator launches a protected copy.
+    for key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        root = os.environ.get(key)
+        if root and folder.is_relative_to(Path(root).resolve()):
+            return local
+
+    portable = folder / "NN VLA Data"
+    try:
+        # Windows access checks can be misleading. Probe the actual destination.
+        portable.mkdir(exist_ok=True)
+        with NamedTemporaryFile(dir=portable, prefix=".nn-vla-"):
+            pass
+    except PermissionError:
+        return local
+    return portable
 
 
 APP_DIR = _app_dir()

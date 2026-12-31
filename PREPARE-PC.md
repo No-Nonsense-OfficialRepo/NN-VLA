@@ -2,9 +2,11 @@ NN VLA | Prepare this PC
 
 Offline setup for NN VLA on Windows x64.
 
-1. Extract the whole ZIP to a writable folder. Keep the Prepare this PC folder beside NN VLA.
+1. Extract the whole ZIP. Keep the Prepare this PC folder beside NN VLA.
 2. Open NN VLA and choose Settings > Force Setup. Approve the Windows administrator prompt when it appears. Setup runs automatically and shows the results.
 3. Check the results, then select Host > Open Room or Join. Repeat Force Setup after moving or renaming the EXE.
+
+In Program Files and Program Files (x86), NN VLA saves each user's settings in %LOCALAPPDATA%\NN VLA. In a writable portable folder, it uses NN VLA Data beside the app. Keep that data folder with the app when moving a portable copy.
 
 Setup checks the service, signed driver, local access and firewall rules. It allows UDP transport for the VLA service and room traffic for the matching app on the local network and VLA subnet. If a different shared driver is installed, setup reports the conflict.
 

@@ -4,7 +4,9 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 ## Download a test build
 
-Download the Windows x64 portable ZIP and extract it to a writable folder. [NN VLA v1.0.16 test build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.16)
+[Download NN VLA v1.0.17 for Windows x64](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/download/v1.0.17/NNVLA-v1.0.17-Portable-Windows-x64.zip)
+
+Extract the full ZIP. NN VLA supports Program Files and Program Files (x86). It stores per-user data in `%LOCALAPPDATA%\NN VLA` for protected locations and in `NN VLA Data` beside the EXE for writable portable folders.
 
 Open NN VLA and choose **Settings → Force Setup** on a new PC or after moving the app. Each click requests administrator access from Windows and runs setup. Keep the app, `NN VLA Data` and `Prepare this PC` together when moving folders. [Setup guide](PREPARE-PC.md)
 

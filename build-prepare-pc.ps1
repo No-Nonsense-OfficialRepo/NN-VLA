@@ -52,5 +52,12 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $zip = Join-Path $output $zipName
 Move-Item -LiteralPath $temporaryZip -Destination $zip -Force
+$buildRoot = (Resolve-Path -LiteralPath (Join-Path $project 'build')).Path
+$stagePath = (Resolve-Path -LiteralPath $stage).Path
+if ((Split-Path -Parent $stagePath) -eq $buildRoot -and
+    (Split-Path -Leaf $stagePath) -match '^prepare-pc-[0-9a-f]{32}$' -and
+    -not ((Get-Item -LiteralPath $stagePath).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Remove-Item -LiteralPath $stagePath -Recurse -Force
+}
 Get-Item -LiteralPath $zip | Select-Object FullName, Length
 Get-FileHash -LiteralPath $zip -Algorithm SHA256

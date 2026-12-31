@@ -91,7 +91,7 @@ function Add-SetupEntries($archive, [string]$prefix) {
             }
         }
         foreach ($entry in $setup.Entries) {
-            if (-not $entry.Name) { continue }
+            if (-not $entry.Name -or $entry.FullName -eq 'Prepare this PC/README.txt') { continue }
             if ($entry.FullName -notmatch '^Prepare this PC/' -or $entry.FullName -match '(^|/)\.\.(/|$)|\\|:') {
                 throw "Unexpected setup ZIP entry: $($entry.FullName)"
             }
@@ -99,7 +99,7 @@ function Add-SetupEntries($archive, [string]$prefix) {
         }
     } finally { $setup.Dispose() }
 }
-function Write-Zip([string]$path, [object[]]$files, [string]$prefix, [bool]$stripDist = $false) {
+function Write-Zip([string]$path, [object[]]$files, [string]$prefix, [bool]$portable = $false) {
     $stream = [IO.File]::Open($path, [IO.FileMode]::Create, [IO.FileAccess]::Write)
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -107,22 +107,24 @@ function Write-Zip([string]$path, [object[]]$files, [string]$prefix, [bool]$stri
             $fullPath = [IO.Path]::GetFullPath([string]$file)
             $relative = [IO.Path]::GetRelativePath($root, $fullPath).Replace('\', '/')
             if ($relative.StartsWith('../') -or $relative -eq '..') { throw "File outside project: $fullPath" }
-            if ($stripDist -and $relative.StartsWith('dist/')) { $relative = $relative.Substring(5) }
+            if ($portable) {
+                if ($fullPath -eq $exe) { $relative = $manifest.executable }
+                elseif ($relative -eq 'PREPARE-PC.md') { $relative = 'Read me.txt' }
+                else { $relative = "Prepare this PC/Documentation/$([IO.Path]::GetFileName($fullPath))" }
+            }
             Copy-ZipStream $archive ([IO.File]::OpenRead($fullPath)) "$prefix/$relative"
         }
-        if ($stripDist) { Add-SetupEntries $archive $prefix }
+        if ($portable) { Add-SetupEntries $archive $prefix }
     } finally { $archive.Dispose(); $stream.Dispose() }
 }
 
 $sortedSource = @($sourceFiles | Sort-Object)
 Write-Zip $sourceTemp $sortedSource "NN-VLA-v$version"
 $releaseFiles = @(
-    $exe, (Join-Path $dist 'manifest.json'), (Join-Path $dist 'validation.json'),
+    $exe, (Join-Path $dist 'validation.json'),
     (Join-Path $root 'PREPARE-PC.md'), (Join-Path $root 'RELEASE_NOTES.md'),
-    (Join-Path $root 'SOURCE-PROVENANCE.md'), (Join-Path $root 'THIRD_PARTY_NOTICES.md'),
-    (Join-Path $root 'LICENSE')
-) + @(Get-ChildItem -LiteralPath (Join-Path $root 'licenses') -Recurse -File | ForEach-Object FullName) +
-    @(Get-ChildItem -LiteralPath (Join-Path $root 'src\lantool\qt\assets\fonts') -File -Filter '*-OFL.txt' | ForEach-Object FullName)
+    (Join-Path $root 'SOURCE-PROVENANCE.md'), (Join-Path $root 'THIRD_PARTY_NOTICES.md')
+) + @(Get-ChildItem -LiteralPath (Join-Path $root 'src\lantool\qt\assets\fonts') -File -Filter '*-OFL.txt' | ForEach-Object FullName)
 Write-Zip $previewTemp $releaseFiles "NN-VLA-v$version-Portable" $true
 
 Move-Item -LiteralPath $sourceTemp -Destination $sourceZip -Force

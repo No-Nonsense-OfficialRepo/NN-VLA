@@ -22,7 +22,19 @@ from PySide6.QtGui import QFontDatabase  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuickControls2 import QQuickStyle  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
-from vla_app.backend import Backend  # noqa: E402
+from vla_app.backend import Backend, _app_dir  # noqa: E402
+
+install_root = Path(temporary.name) / "Program Files (x86)"
+portable_root = Path(temporary.name).resolve() / "Portable"
+portable_root.mkdir()
+with patch.dict(os.environ, {"ProgramFiles(x86)": str(install_root), "NN_VLA_DATA": ""}), \
+        patch.object(sys, "frozen", True, create=True):
+    with patch.object(sys, "executable", str(install_root / "NN VLA" / "NN VLA.exe")):
+        assert _app_dir() == Path(temporary.name) / "NN VLA"
+    with patch.object(sys, "executable", str(portable_root / "NN VLA.exe")):
+        assert _app_dir() == portable_root / "NN VLA Data"
+        with patch("vla_app.backend.NamedTemporaryFile", side_effect=PermissionError):
+            assert _app_dir() == Path(temporary.name) / "NN VLA"
 
 QQuickStyle.setStyle("Basic")
 app = QApplication([])

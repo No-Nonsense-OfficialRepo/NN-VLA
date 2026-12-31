@@ -1,4 +1,6 @@
-# NN VLA 1.0.16 portable preview
+# NN VLA 1.0.17 portable preview
+
+NN VLA can run from Program Files and Program Files (x86) under a standard Windows account. Protected locations use %LOCALAPPDATA%\NN VLA for per-user data. The portable ZIP contains the app, Read me.txt and the Prepare this PC folder.
 
 This is a Windows x64 development preview of the standalone No-Nonsense room UI.
 
