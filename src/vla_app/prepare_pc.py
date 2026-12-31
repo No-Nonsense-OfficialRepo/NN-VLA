@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -36,9 +37,10 @@ def main() -> int:
     mode.add_argument("--check", action="store_true", help="Check readiness without changing this PC.")
     mode.add_argument("--validate-package", action="store_true", help="Verify the bundled service and driver files.")
     parser.add_argument("--app", type=Path, help="Path of the matching NN VLA executable.")
-    parser.add_argument("--guided", action="store_true", help="Run from the NN VLA setup screen.")
+    mode.add_argument("--guided", action="store_true", help="Run from the NN VLA setup screen.")
+    mode.add_argument("--set-profile", nargs=3, metavar=("ROOM", "ADDRESS", "CATEGORY"))
     args = parser.parse_args()
-    interactive = not (args.check or args.validate_package or args.guided)
+    interactive = not (args.check or args.validate_package or args.guided or args.set_profile)
 
     try:
         if not installer.is_windows():
@@ -57,16 +59,25 @@ def main() -> int:
             if len(candidates) == 1:
                 app = candidates[0]
             elif len(candidates) > 1:
-                raise RuntimeError("Open your NN VLA app and select Prepare PC to choose the correct copy.")
+                raise RuntimeError("Open your NN VLA app and select Settings > Force Setup to choose the correct copy.")
         if app:
             app = pc_setup.verified_app(str(app.resolve()))
-        elif args.guided:
+        elif args.guided or args.set_profile:
             raise RuntimeError("The room app path is missing.")
-        print("NN VLA | Prepare this PC", flush=True)
-        rows, needs_setup = pc_setup.check_pc(app)
-        for row in rows:
-            print(row["title"], row["detail"], flush=True)
-        if needs_setup and not args.check:
+        if args.set_profile:
+            network_id, address, target = args.set_profile
+            if target not in ("Public", "Private"):
+                raise ValueError("Choose Public or Private.")
+            run_elevated("set_vla_profile", handler=pc_setup.prepare, request_elevation=True,
+                         app=str(app), network_id=network_id, address=address, target=target)
+            return 0
+        # Force Setup requests elevation immediately, including on a healthy PC.
+        # The standalone console retains its read-only preflight.
+        report = None
+        if not args.guided:
+            report = pc_setup.check_pc(app)
+            print("NN VLA | Prepare this PC", flush=True)
+        if not args.check and (args.guided or report.needs_setup):
             if interactive:
                 print("Setup installs or starts the VLA service and signed driver as needed. "
                       "It allows VLA and the selected room app through Windows Firewall.")
@@ -81,18 +92,22 @@ def main() -> int:
                 grant_access = True
             except FileNotFoundError:
                 pass
-            run_elevated("prepare_vla", handler=pc_setup.prepare, grant_access=grant_access,
+            run_elevated("prepare_vla", handler=pc_setup.prepare, request_elevation=args.guided,
+                         grant_access=grant_access,
                          user_sid=installer._current_user_sid(), app=str(app) if app else "")
             check_service(wait=True)
-            rows, needs_setup = pc_setup.check_pc(app)
-            if needs_setup:
-                raise RuntimeError(rows[0]["detail"])
-        if needs_setup:
-            return 1
-        if any(row["title"] == "Firewall block detected" for row in rows):
-            raise RuntimeError("A Windows Firewall block still applies. Ask your administrator to review it.")
-        print("Ready." if app else "VLA service ready. For room firewall checks, use Prepare PC in NN VLA.")
-        return 0
+            report = pc_setup.check_pc(app)
+        incomplete = report.needs_setup or report.needs_attention
+        if args.guided:
+            print(json.dumps(report.rows))
+        else:
+            for row in report.rows:
+                print(row["title"], row["detail"], flush=True)
+            if incomplete:
+                print("Needs attention. Review the results above.")
+            else:
+                print("Local checks passed." if app else "VLA service ready. For room firewall checks, use Settings > Force Setup in NN VLA.")
+        return 1 if incomplete else 0
     except Exception as exc:
         print(f"Setup failed: {exc}", file=sys.stderr)
         return 1

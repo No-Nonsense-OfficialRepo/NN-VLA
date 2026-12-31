@@ -6,6 +6,7 @@ import json
 import socket
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from silent_tunnel import backend, installer
@@ -139,6 +140,12 @@ def installed() -> bool:
 
 def prepare(payload: dict) -> None:
     """Only the dedicated setup tool dispatches this operation after consent."""
+    if payload.get("action") == "set_vla_profile":
+        from lantool.netcore.adapter import room_profile
+        verified_app(payload["app"])
+        installer._require_owned_service()
+        room_profile(payload["network_id"], payload["address"], payload["target"])
+        return
     if payload.get("action") != "prepare_vla":
         raise ValueError("Unknown setup operation.")
     app = verified_app(payload["app"]) if payload.get("app") else None
@@ -154,10 +161,18 @@ def prepare(payload: dict) -> None:
     firewall_status(app, apply=True)
 
 
-def check_pc(app: Path | None) -> tuple[list[dict], bool]:
+@dataclass
+class PCReport:
+    rows: list[dict]
+    needs_setup: bool = False
+    needs_attention: bool = False
+
+
+def check_pc(app: Path | None) -> PCReport:
     rows = []
     if not installed():
-        return [{"title": "VLA setup needed", "detail": "Install or finish the VLA service and signed driver."}], True
+        return PCReport([{"title": "VLA setup needed", "detail": "Install or finish the VLA service and signed driver."}],
+                        needs_setup=True)
     rows.append({"title": "Service and driver", "detail": "Verified"})
     client = LocalClient(timeout=3)
     try:
@@ -166,31 +181,42 @@ def check_pc(app: Path | None) -> tuple[list[dict], bool]:
             raise ServiceError("The service has no device address yet.")
     except ServiceError as exc:
         rows.append({"title": "VLA service", "detail": str(exc)})
-        return rows, True
-    detail = "Online" if service.get("online") else "Offline. Check your internet connection."
-    if service.get("tcpFallbackActive"):
-        detail = "Using TCP relay. Check outbound UDP on this network."
-    rows.append({"title": "VLA connection", "detail": detail})
+        return PCReport(rows, needs_setup=True)
+    report = PCReport(rows)
+    if not service.get("online"):
+        rows.insert(0, {"title": "VLA offline", "detail": "Check your internet connection."})
+        report.needs_attention = True
+    elif service.get("tcpFallbackActive"):
+        rows.insert(0, {"title": "TCP fallback active", "detail": "Check outbound UDP on this network."})
+        report.needs_attention = True
+    else:
+        rows.append({"title": "VLA connection", "detail": "Online"})
     try:
         roots = [p for p in client.peers() if p.get("role") in ("PLANET", "MOON")]
-        direct = sum(any(path.get("active") for path in p.get("paths", [])) for p in roots)
-        detail = f"{direct} of {len(roots)} direct" if roots else "Waiting for a connection."
-        if roots and not direct:
-            detail += ". Check outbound UDP or try another network."
+        active = sum(any(path.get("active") for path in p.get("paths", [])) for p in roots)
+        detail = f"{active} of {len(roots)} with active paths" if roots else "Waiting for a connection."
+        if not active:
+            report.needs_attention = True
+            if roots:
+                detail += ". Check outbound UDP or try another network."
         rows.append({"title": "VLA root servers", "detail": detail})
     except ServiceError as exc:
         rows.append({"title": "Root server check", "detail": str(exc)})
+        report.needs_attention = True
     try:
         firewall = firewall_status(app)
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         rows.append({"title": "Firewall check failed", "detail": str(exc)})
-        return rows, True
+        report.needs_setup = True
+        return report
     if firewall["blocked"]:
+        report.needs_attention = True
         rows.insert(0, {"title": "Firewall block detected",
                         "detail": "Ask your administrator to review the block for NN VLA or vla-service.exe."})
     if firewall["missing"]:
+        report.needs_setup = True
         rows.insert(0, {"title": "Firewall needs setup",
                         "detail": "Allow VLA and this copy of the room app. Run setup again after moving the EXE."})
     else:
         rows.append({"title": "Windows Firewall", "detail": "Rules match this copy." if app else "VLA service allowed."})
-    return rows, bool(firewall["missing"])
+    return report

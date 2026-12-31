@@ -21,10 +21,18 @@ ApplicationWindow {
     property real cropX: .5
     property real cropY: .5
 
-    function checkPC(complete) {
-        diagnosticPopup.askToPrepare = complete
-        backend.runDiagnostics(complete)
-        diagnosticPopup.open()
+    component RoomScrollBar: ScrollBar {
+        id: bar
+        policy: ScrollBar.AsNeeded
+        visible: size < 1
+        width: 10
+        padding: 2
+        minimumSize: Math.min(1, 26 / Math.max(1, height))
+        background: Rectangle { color: NN.Theme.insetPanel; radius: 5 }
+        contentItem: Rectangle {
+            radius: 3
+            color: bar.pressed ? NN.Theme.selectedGold : NN.Theme.brass
+        }
     }
 
     Rectangle { anchors.fill: parent; color: NN.Theme.dark;
@@ -65,7 +73,7 @@ ApplicationWindow {
                 NN.GText { text: "VLA"; font.family: NN.Theme.heading;
                            font.pixelSize: NN.Theme.scaledFont(24); Layout.fillWidth: true }
                 NN.GUButton {
-                    text: s.screen === "options" ? "Back" : "Options"
+                    text: s.screen === "options" ? "Back" : "Settings"
                     iconName: s.screen === "options" ? "back" : "settings"
                     iconOnly: true; Layout.preferredWidth: 30; Layout.preferredHeight: 28
                     onClicked: backend.show(s.screen === "options" ?
@@ -87,23 +95,23 @@ ApplicationWindow {
                 id: startFlick
                 anchors.fill: parent; contentWidth: width
                 contentHeight: startColumn.implicitHeight
-                clip: true; ScrollBar.vertical: ScrollBar {}
+                clip: true; ScrollBar.vertical: RoomScrollBar {}
                 visible: s.screen === "start"
-                ColumnLayout { id: startColumn; width: startFlick.width - 6; spacing: 10
-                NN.GText { text: "Choose a room role"; font.family: NN.Theme.heading;
-                           font.pixelSize: NN.Theme.typeHeading; Layout.alignment: Qt.AlignHCenter }
-                NN.GText { text: "Create a private virtual LAN or join one.";
-                           color: NN.Theme.muted; Layout.alignment: Qt.AlignHCenter;
-                           font.pixelSize: NN.Theme.typeSmall }
-                NN.GUButton { text: "Host"; iconName: "room-start"; primary: true;
-                              Layout.fillWidth: true; Layout.preferredHeight: 40;
-                              onClicked: backend.show("host") }
-                NN.GUButton { text: "Join"; iconName: "connect"; primary: true;
-                              Layout.fillWidth: true; Layout.preferredHeight: 40;
-                              onClicked: backend.show("join") }
-                NN.GUButton { text: "Check PC"; iconName: "search";
-                              Layout.fillWidth: true; Layout.preferredHeight: 38;
-                              onClicked: window.checkPC(false) }
+                ColumnLayout {
+                    id: startColumn
+                    objectName: "startActions"
+                    width: startFlick.width - 6; spacing: 10
+                    NN.GText { text: "Choose a room role"; font.family: NN.Theme.heading;
+                               font.pixelSize: NN.Theme.typeHeading; Layout.alignment: Qt.AlignHCenter }
+                    NN.GText { text: "Create a private virtual LAN or join one.";
+                               color: NN.Theme.muted; Layout.alignment: Qt.AlignHCenter;
+                               font.pixelSize: NN.Theme.typeSmall }
+                    NN.GUButton { text: "Host"; iconName: "room-start"; primary: true;
+                                  Layout.fillWidth: true; Layout.preferredHeight: 40;
+                                  onClicked: backend.show("host") }
+                    NN.GUButton { text: "Join"; iconName: "connect"; primary: true;
+                                  Layout.fillWidth: true; Layout.preferredHeight: 40;
+                                  onClicked: backend.show("join") }
                 }
             }
 
@@ -111,9 +119,9 @@ ApplicationWindow {
                 id: hostFlick
                 anchors.fill: parent; contentWidth: width
                 contentHeight: hostColumn.implicitHeight
-                clip: true; ScrollBar.vertical: ScrollBar {}
+                clip: true; ScrollBar.vertical: RoomScrollBar {}
                 visible: s.screen === "host"
-                ColumnLayout { id: hostColumn; width: hostFlick.width - 6; spacing: 5
+                ColumnLayout { id: hostColumn; width: hostFlick.width - (hostFlick.contentHeight > hostFlick.height ? 14 : 6); spacing: 5
                 NN.GText { text: "HOST"; font.family: NN.Theme.heading;
                            font.pixelSize: NN.Theme.typeSection }
                 NN.GUButton { text: s.roomError ? "Retry" : s.connected ? "Close Room" : "Open Room";
@@ -124,9 +132,6 @@ ApplicationWindow {
                               Layout.fillWidth: true; Layout.preferredHeight: 38;
                               enabled: !s.busy;
                               onClicked: s.connected ? backend.leaveRoom() : backend.openRoom(requirePassword.checked ? hostPassword.text : "") }
-                NN.GUButton { text: "Check PC"; iconName: "search"; visible: s.roomError;
-                              Layout.fillWidth: true; Layout.preferredHeight: 36;
-                              onClicked: window.checkPC(false) }
                 RowLayout { Layout.fillWidth: true; visible: !s.connected; spacing: 10
                     CheckBox { id: requirePassword; objectName: "passwordCheck";
                         text: "Password"; palette.windowText: NN.Theme.paper
@@ -172,9 +177,9 @@ ApplicationWindow {
                 id: joinFlick
                 anchors.fill: parent; contentWidth: width
                 contentHeight: joinColumn.implicitHeight
-                clip: true; ScrollBar.vertical: ScrollBar {}
+                clip: true; ScrollBar.vertical: RoomScrollBar {}
                 visible: s.screen === "join"
-                ColumnLayout { id: joinColumn; width: joinFlick.width - 6; spacing: 5
+                ColumnLayout { id: joinColumn; width: joinFlick.width - (joinFlick.contentHeight > joinFlick.height ? 14 : 6); spacing: 5
                 NN.GText { text: "JOIN"; font.family: NN.Theme.heading;
                            font.pixelSize: NN.Theme.typeSection }
                 NN.GUButton { text: s.roomError ? "Retry" : s.connected ? "Leave Room" : "Join Host Automatically";
@@ -186,9 +191,6 @@ ApplicationWindow {
                               enabled: !s.busy;
                               onClicked: s.connected ? backend.leaveRoom() :
                                          s.roomError ? backend.retryJoin() : backend.findHost() }
-                NN.GUButton { text: "Check PC"; iconName: "search"; visible: s.roomError;
-                              Layout.fillWidth: true; Layout.preferredHeight: 36;
-                              onClicked: window.checkPC(false) }
                 RowLayout { Layout.fillWidth: true; spacing: 10; visible: !s.connected
                     NN.GUField { id: roomKeyField; Layout.fillWidth: true;
                                  placeholderText: "Room key";
@@ -224,11 +226,11 @@ ApplicationWindow {
                 id: optionsFlick
                 anchors.fill: parent; contentWidth: width
                 contentHeight: optionsColumn.implicitHeight
-                clip: true; ScrollBar.vertical: ScrollBar {}
+                clip: true; ScrollBar.vertical: RoomScrollBar { objectName: "settingsScrollBar" }
                 visible: s.screen === "options"
                 onVisibleChanged: if (visible) nameField.text = s.name
-                ColumnLayout { id: optionsColumn; width: optionsFlick.width - 6; spacing: 7
-                NN.GText { text: "OPTIONS"; font.family: NN.Theme.heading;
+                ColumnLayout { id: optionsColumn; width: optionsFlick.width - (optionsFlick.contentHeight > optionsFlick.height ? 14 : 6); spacing: 7
+                NN.GText { text: "SETTINGS"; font.family: NN.Theme.heading;
                            font.pixelSize: NN.Theme.typeSection }
                 NN.GText { text: "USER NAME"; color: NN.Theme.muted;
                            font.pixelSize: NN.Theme.typeSmall }
@@ -251,15 +253,33 @@ ApplicationWindow {
                                   cropZoom.value = 1
                                   cropPopup.open()
                               } }
-                RowLayout { Layout.fillWidth: true; spacing: 5
-                    NN.GUButton { text: "Check PC"; iconName: "search";
-                                  Layout.fillWidth: true; Layout.preferredHeight: 38;
-                                  onClicked: window.checkPC(false) }
-                    NN.GUButton { text: "Complete setup"; iconName: "prepare-vla";
-                                  objectName: "completeSetup"; primary: true;
-                                  Layout.fillWidth: true; Layout.preferredHeight: 38;
-                                  enabled: !s.busy; onClicked: window.checkPC(true) }
+                NN.GUButton { text: "Force Setup"; iconName: "prepare-vla";
+                              objectName: "forceSetup"; primary: true;
+                              helpText: "Request administrator access to check VLA and fix missing setup or firewall rules.";
+                              Layout.fillWidth: true; Layout.preferredHeight: 38;
+                              enabled: !s.busy && !s.checking && !s.profileBusy;
+                              onClicked: { diagnosticPopup.open(); backend.preparePC() } }
+                RowLayout { Layout.fillWidth: true; spacing: 4
+                    NN.GText { Layout.fillWidth: true; font.pixelSize: NN.Theme.typeSmall;
+                               text: !s.connected ? "VLA adapter · Host or join a room first" :
+                                     s.profileBusy ? "VLA adapter · Checking…" :
+                                     s.adapterProfile === "DomainAuthenticated" ? "VLA adapter · Managed by Windows" :
+                                     "VLA adapter · " + (s.adapterProfile || "Unavailable") }
+                    NN.GText { visible: s.adapterProfile === "Public" || s.adapterProfile === "Private";
+                               text: "Private recommended"; color: NN.Theme.brass;
+                               font.pixelSize: NN.Theme.typeSmall }
                 }
+                NN.GUButton { objectName: "switchProfile"; iconName: "network-settings";
+                              text: s.adapterProfile === "Private" ? "Switch to Public" :
+                                    s.adapterProfile === "Public" ? "Switch to Private" : "Switch profile";
+                              Layout.fillWidth: true; Layout.preferredHeight: 38;
+                              enabled: s.connected && !s.profileBusy && !s.busy && !s.checking &&
+                                       (s.adapterProfile === "Public" || s.adapterProfile === "Private");
+                              helpText: "Private helps LAN game discovery. Windows may ask for administrator approval.";
+                              onClicked: backend.switchProfile() }
+                NN.GText { Layout.fillWidth: true; wrapMode: Text.WordWrap;
+                           visible: !!s.profileError; text: s.profileError;
+                           color: NN.Theme.warning; font.pixelSize: NN.Theme.typeSmall }
                 NN.GUButton { text: "Blocked users"; iconName: "lock";
                               visible: s.role === "host";
                               Layout.fillWidth: true; Layout.preferredHeight: 42;
@@ -406,10 +426,10 @@ ApplicationWindow {
         ListView {
             model: s.players || []
             clip: true; spacing: 4
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: RoomScrollBar {}
             delegate: NN.Panel {
                 required property var modelData
-                width: ListView.view.width; height: 46
+                width: ListView.view.width - (ListView.view.contentHeight > ListView.view.height ? 12 : 0); height: 46
                 RowLayout { anchors.fill: parent; anchors.margins: 4; spacing: 4
                     Rectangle { Layout.preferredWidth: 22; Layout.preferredHeight: 22;
                                 color: NN.Theme.insetPanel; radius: 3; clip: true
@@ -474,9 +494,10 @@ ApplicationWindow {
                        font.pixelSize: NN.Theme.typeSection }
             NN.GText { text: "This list clears when the room closes."; color: NN.Theme.muted }
             ListView { Layout.fillWidth: true; Layout.fillHeight: true;
+                       ScrollBar.vertical: RoomScrollBar {}
                        model: s.blacklist || []; clip: true; spacing: 5
                 delegate: RowLayout { required property var modelData;
-                    width: ListView.view.width; height: 38
+                    width: ListView.view.width - 12; height: 38
                     NN.GText { text: modelData.name + " · " + modelData.ip;
                                Layout.fillWidth: true; elide: Text.ElideRight }
                     NN.GUButton { text: "Unblock"; Layout.preferredWidth: 95;
@@ -521,26 +542,17 @@ ApplicationWindow {
     }
 
     Popup { id: diagnosticPopup; objectName: "diagnosticPopup";
-            property bool askToPrepare: false
             anchors.centerIn: parent; width: 290; height: Math.min(490, window.height - 30);
             modal: true; focus: true; background: NN.ChamferPopup {}
-        Connections {
-            target: backend
-            function onChanged() {
-                if (diagnosticPopup.visible && diagnosticPopup.askToPrepare && !s.checking) {
-                    diagnosticPopup.askToPrepare = false
-                    if (s.needsSetup && !s.busy) setupConsent.open()
-                }
-            }
-        }
+        onOpened: checks.positionViewAtBeginning()
         ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 7
-            NN.GText { text: s.completeSetup ? "Complete setup" : "Check PC"; font.family: NN.Theme.heading;
+            NN.GText { text: "Force Setup"; font.family: NN.Theme.heading;
                        font.pixelSize: NN.Theme.typeSection }
             ListView { id: checks; Layout.fillWidth: true; Layout.fillHeight: true;
-                       ScrollBar.vertical: ScrollBar {}
+                       ScrollBar.vertical: RoomScrollBar { objectName: "setupScrollBar" }
                        model: s.diagnostic || []; clip: true; spacing: 10
                 delegate: Column { required property var modelData;
-                    width: ListView.view.width; spacing: 3
+                    width: ListView.view.width - 14; spacing: 3
                     NN.GText { text: modelData.title; font.weight: Font.DemiBold;
                                width: parent.width; elide: Text.ElideRight }
                     NN.GText { text: modelData.detail; color: NN.Theme.muted;
@@ -548,35 +560,10 @@ ApplicationWindow {
                 }
             }
             RowLayout { Layout.fillWidth: true
-                NN.GUButton { text: s.needsSetup ? "Prepare PC" : "Check again";
-                              Layout.fillWidth: true; primary: s.needsSetup;
-                              enabled: !s.checking && !s.busy;
-                              onClicked: {
-                                  if (s.needsSetup) setupConsent.open()
-                                  else window.checkPC(s.completeSetup)
-                              } }
+                NN.GUButton { text: "Run again"; Layout.fillWidth: true;
+                              enabled: !s.checking && !s.busy; onClicked: backend.preparePC() }
                 NN.GUButton { text: "Close"; Layout.fillWidth: true;
                               onClicked: diagnosticPopup.close() }
-            }
-        }
-    }
-
-    Popup { id: setupConsent; objectName: "setupConsent"; anchors.centerIn: parent;
-            width: 290; height: 265; modal: true; focus: true; background: NN.ChamferPopup {}
-        ColumnLayout { anchors.fill: parent; anchors.margins: 12; spacing: 8
-            NN.GText { text: "Prepare this PC?"; font.family: NN.Theme.heading;
-                       font.pixelSize: NN.Theme.typeSection }
-            NN.GText { Layout.fillWidth: true; wrapMode: Text.WordWrap;
-                       text: "Install or start the VLA service and signed driver as needed. Allow this account to use VLA and update firewall rules for this copy."
-                       font.pixelSize: NN.Theme.typeSmall }
-            NN.GText { Layout.fillWidth: true; wrapMode: Text.WordWrap;
-                       text: "Windows may ask for administrator approval. Your network can still require a relay."
-                       color: NN.Theme.muted; font.pixelSize: NN.Theme.typeSmall }
-            Item { Layout.fillHeight: true }
-            RowLayout { Layout.fillWidth: true
-                NN.GUButton { text: "Cancel"; Layout.fillWidth: true; onClicked: setupConsent.close() }
-                NN.GUButton { text: "Apply"; primary: true; Layout.fillWidth: true;
-                              onClicked: { setupConsent.close(); backend.preparePC() } }
             }
         }
     }

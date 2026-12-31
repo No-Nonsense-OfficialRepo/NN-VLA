@@ -43,7 +43,7 @@ def operation_directory(prefix, dir):
 
 
 def _wait_for_helper(kernel32, process, action, directory):
-    seconds = {'install_vla': 300, 'prepare_pc': 900, 'wipe_vla': 960,
+    seconds = {'install_vla': 300, 'prepare_vla': 300, 'prepare_pc': 900, 'wipe_vla': 960,
                'cleanup_pc': 600, 'restart_service': 180,
                'install_room_file': 240, 'network_private': 600}.get(action, 120)
     status = kernel32.WaitForSingleObject(process, seconds * 1000)
@@ -425,11 +425,11 @@ def run_admin_child(payload_path: str, *, handler=_run_action) -> int:
     return 0 if result["ok"] else 1
 
 
-def run_elevated(action: str, *, handler=_run_action, **arguments) -> dict:
+def run_elevated(action: str, *, handler=_run_action, request_elevation=False, **arguments) -> dict:
     """Run one allow-listed operation in this app with a visible UAC consent prompt."""
     if os.name != "nt":
         raise RuntimeError("This operation requires Windows administrator rights.")
-    if ctypes.windll.shell32.IsUserAnAdmin():
+    if not request_elevation and ctypes.windll.shell32.IsUserAnAdmin():
         details = handler({"action": action, **arguments}) or {}
         return {"ok": True, "error": "", **details}
     # The unelevated process and the UAC-elevated process may run under

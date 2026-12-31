@@ -3,10 +3,12 @@ NN VLA | Prepare this PC
 Offline setup for NN VLA on Windows x64.
 
 1. Extract the whole ZIP to a writable folder. Keep the Prepare this PC folder beside NN VLA.
-2. Open NN VLA and choose Options > Complete setup. Review the checks and choose Apply when prompted. Approve the Windows administrator prompt if asked.
-3. Check the results, then select Host > Open Room or Join. Repeat Complete setup after moving or renaming the EXE.
+2. Open NN VLA and choose Settings > Force Setup. Approve the Windows administrator prompt when it appears. Setup runs automatically and shows the results.
+3. Check the results, then select Host > Open Room or Join. Repeat Force Setup after moving or renaming the EXE.
 
 Setup checks the service, signed driver, local access and firewall rules. It allows UDP transport for the VLA service and room traffic for the matching app on the local network and VLA subnet. If a different shared driver is installed, setup reports the conflict.
+
+After hosting or joining a room, open Settings to see the current VLA adapter profile. Choose Switch to Private or Switch to Public and approve the Windows prompt. Private is recommended for LAN game discovery. A direct VLA path depends on both networks.
 
 The roster shows the route from this PC and the round-trip time for each peer. Relayed means a peer answered without an active direct path. No reply means the ping test timed out. A network or router can still require a relay.
 

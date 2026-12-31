@@ -1,6 +1,7 @@
 """Adapter metric switching (F3) and crash-recovery state (F14). Windows via PowerShell; runner is injectable for tests."""
 from __future__ import annotations
-import json, os, subprocess, uuid
+import ipaddress
+import json, os, re, subprocess, uuid
 from pathlib import Path
 
 ZT_LOW_METRIC = 5
@@ -11,7 +12,7 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # adapter belongs to this launcher; only our native service creates this tag
 # and matching private device ledger.
 _OWNERSHIP_PS = r"""
-function Test-VlaAdapter($device) {
+function Test-VlaAdapter($device, $networkId) {
     if (-not $device -or -not $device.PnPDeviceID) { return $false }
     $service = (Get-PnpDeviceProperty -InstanceId $device.PnPDeviceID -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data
     if ($service -ine 'zttap300') { return $false }
@@ -21,6 +22,7 @@ function Test-VlaAdapter($device) {
         if ($entry.ComponentId -ine 'zttap300' -or
             $entry.DeviceInstanceID -ine $device.PnPDeviceID -or
             $entry._VLATapIdentifier -cnotmatch '^[0-9a-f]{16}$') { continue }
+        if ($networkId -and $entry._VLATapIdentifier -cne $networkId) { continue }
         if ($device.InterfaceGuid -and $entry.NetCfgInstanceId -and
             $entry.NetCfgInstanceId.Trim('{}') -ine $device.InterfaceGuid.ToString().Trim('{}')) { continue }
         $record = Join-Path $env:ProgramData ('LAN Launcher\VLA\vla-devices.d\' + $entry._VLATapIdentifier + '.instance')
@@ -43,6 +45,46 @@ def _ps(cmd: str) -> str:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(detail or f"PowerShell exited with code {result.returncode}.")
     return result.stdout.strip()
+
+
+def room_profile(network_id, address, target=None):
+    """Read or change only the verified adapter for this exact room."""
+    if not isinstance(network_id, str) or not re.fullmatch(r"[0-9a-f]{16}", network_id):
+        raise ValueError("Invalid VLA room ID.")
+    ip = ipaddress.IPv4Address(address)
+    if ip not in ipaddress.IPv4Network("10.147.0.0/16"):
+        raise ValueError("Invalid VLA address.")
+    if target not in (None, "Private", "Public"):
+        raise ValueError("Invalid network profile.")
+    command = _OWNERSHIP_PS + f"""
+$ErrorActionPreference = 'Stop'
+$addresses = @(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '{ip}')
+if ($addresses.Count -ne 1) {{ throw 'VLA address unavailable.' }}
+$index = $addresses[0].InterfaceIndex
+$device = Get-NetAdapter -IncludeHidden -InterfaceIndex $index
+if (-not (Test-VlaAdapter $device '{network_id}')) {{ throw 'VLA adapter ownership check failed.' }}
+$profiles = @(Get-NetConnectionProfile -InterfaceIndex $index)
+if ($profiles.Count -ne 1) {{ throw 'VLA profile unavailable.' }}
+$profile = $profiles[0]
+"""
+    if target:
+        command += f"""
+if ($profile.NetworkCategory -notin 'Public','Private') {{ throw 'Windows manages this profile.' }}
+if ($profile.NetworkCategory -ne '{target}') {{
+    Set-NetConnectionProfile -InputObject $profile -NetworkCategory '{target}' -ErrorAction Stop
+    $profile = Get-NetConnectionProfile -InterfaceIndex $index
+}}
+if ($profile.NetworkCategory -ne '{target}') {{ throw 'Windows did not apply the requested profile.' }}
+"""
+    from silent_tunnel.profile_records import _ps as profile_ps
+    try:
+        category = profile_ps(command + "\n[string]$profile.NetworkCategory")
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("Windows could not change the VLA profile." if target else
+                           "VLA profile unavailable. Reopen Settings to retry.") from exc
+    if category not in ("Public", "Private", "DomainAuthenticated"):
+        raise RuntimeError("Windows did not return a VLA network profile.")
+    return category
 
 
 def apply_owned_metric(interface_index, alias, metric, missing_ok=False):

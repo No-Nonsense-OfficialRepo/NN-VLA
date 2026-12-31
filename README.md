@@ -4,15 +4,16 @@ Standalone Windows room tunnelling UI using the No-Nonsense LAN Launcher theme a
 
 ## Download a test build
 
-Download the Windows x64 portable ZIP and extract it to a writable folder. [NN VLA v1.0.12 test build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.12)
+Download the Windows x64 portable ZIP and extract it to a writable folder. [NN VLA v1.0.16 test build](https://github.com/No-Nonsense-OfficialRepo/NN-VLA-Test-Build/releases/tag/v1.0.16)
 
-Open `NN VLA V1.0.12.exe` and choose **Options → Complete setup**. Review the checks and choose **Apply** when prompted. Keep the app, `NN VLA Data` and `Prepare this PC` together when moving folders. Repeat setup after moving the EXE. [Setup guide](PREPARE-PC.md)
+Open NN VLA and choose **Settings → Force Setup** on a new PC or after moving the app. Each click requests administrator access from Windows and runs setup. Keep the app, `NN VLA Data` and `Prepare this PC` together when moving folders. [Setup guide](PREPARE-PC.md)
 
 ## Implemented source
 
-- Host or Join from one window; Host and Join share an Options screen.
-- Host and Join keep the selected role for the current run. Close and reopen the app to choose the other role; Options has a return control.
-- Hosts manage blocked users from Options; the Host view keeps the room action full width.
+- The main screen offers Host and Join. Open Settings with the gear icon to run Force Setup.
+- In a room, Settings shows the active VLA adapter profile and offers a switch between Public and Private. Private is recommended for LAN game discovery.
+- Host and Join keep the selected role for the current run. Close and reopen the app to choose the other role. Use Back to return from Settings.
+- Hosts manage blocked users from Settings.
 - Signed LAN discovery, 16-hex room-key joining, optional password admission with approval after three wrong attempts, and a room-scoped blacklist.
 - Copyable room keys and VLA IPs, profile name and avatar, room roster, peer TCP round-trip checks, kick-only or kick-and-block, and a basic network diagnostic.
 - Profile name edits stay in the field while the roster updates. The picture editor supports NNLL-style square crop, zoom, and drag-to-pan, with its actions fitting the compact window; saved names and avatars update connected peers. Checkbox indicators are 13 px.

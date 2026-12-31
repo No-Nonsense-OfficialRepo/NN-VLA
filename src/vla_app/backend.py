@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from lantool._version import __version__
 from lantool.netcore.admission import AdmissionAccess, RoomAdmission, request_admission
+from lantool.netcore.adapter import room_profile
 from lantool.netcore.beacon import BeaconListener
 from lantool.netcore.discovery import fetch_room_when_ready
 from lantool.netcore.host_room import HostRoom
@@ -86,7 +87,8 @@ class Backend(QObject):
                        "busy": False, "roomError": False, "status": "Ready", "roomKey": "",
                        "players": [], "blacklist": [], "approval": None,
                        "hostChoices": [], "passwordPrompt": False,
-                       "diagnostic": [], "checking": False, "needsSetup": False, "completeSetup": False,
+                       "diagnostic": [], "checking": False,
+                       "adapterProfile": "", "profileError": "", "profileBusy": False,
                        "name": self._settings["name"],
                        "avatar": self._settings["avatar"],
                        "wipeOnExit": self._settings["wipe_on_exit"],
@@ -136,8 +138,11 @@ class Backend(QObject):
 
     @Slot(object)
     def _apply(self, values):
+        joined = values.get("connected") and not self._state["connected"]
         self._state.update(values)
         self.changed.emit()
+        if joined and self._state["screen"] == "options":
+            self._check_profile()
 
     @Property("QVariantMap", notify=changed)
     def state(self):
@@ -156,7 +161,7 @@ class Backend(QObject):
                 )
                 message = str(exc) or type(exc).__name__
                 if isinstance(exc, InstallError):
-                    message = "Open Check PC and choose Prepare PC. " + message
+                    message = "Open Settings > Force Setup. " + message
                 values = {"busy": False, "status": message}
                 if room_action:
                     values["roomError"] = True
@@ -172,6 +177,41 @@ class Backend(QObject):
     def show(self, screen):
         if screen in ("start", "host", "join", "options"):
             self._apply({"screen": screen})
+            if screen == "options":
+                self._check_profile()
+
+    def _check_profile(self):
+        if self._state["connected"] and not self._state["profileBusy"]:
+            self._apply({"adapterProfile": "", "profileError": "", "profileBusy": True})
+            self._submit(self._refresh_profile())
+
+    @Slot()
+    def switchProfile(self):
+        current = self._state["adapterProfile"]
+        if (not self._state["connected"] or self._state["busy"] or self._state["checking"]
+                or self._state["profileBusy"] or current not in ("Public", "Private")):
+            return
+        self._apply({"profileBusy": True, "profileError": ""})
+        self._submit(self._refresh_profile("Private" if current == "Public" else "Public"))
+
+    async def _refresh_profile(self, target=None):
+        room = self._room
+        address = self._local_ip
+        category, error = "", ""
+        try:
+            network_id = room["net_id"] if isinstance(room, dict) else room.network_id
+            if target:
+                try:
+                    await asyncio.to_thread(self._run_helper, "--set-profile", network_id, address, target)
+                except Exception as exc:
+                    error = str(exc) or type(exc).__name__
+            category = await asyncio.to_thread(room_profile, network_id, address)
+            if target and category != target and not error:
+                error = "Windows did not keep the requested profile."
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        if self._room is room:
+            self._emit(adapterProfile=category, profileError=error, profileBusy=False)
 
     @Slot(str)
     def copyText(self, value):
@@ -340,7 +380,7 @@ class Backend(QObject):
         finally:
             listener.close()
         if not found:
-            raise RuntimeError("No LAN host found. Use the room key or run Check PC on both PCs.")
+            raise RuntimeError("No LAN host found. Use the room key or run Settings > Force Setup on both PCs.")
         choices = list(found.values())
         if len(choices) > 1:
             self._choices = choices
@@ -433,7 +473,7 @@ class Backend(QObject):
             try:
                 await asyncio.wait_for(self._presence_client.connected.wait(), 20)
             except asyncio.TimeoutError:
-                raise RuntimeError("The host did not answer on TCP 47800. Ask the host to run Check PC.") from None
+                raise RuntimeError("The host did not answer on TCP 47800. Ask the host to run Settings > Force Setup.") from None
             await self._start_ping(status.ip)
             self._emit(busy=False, connected=True, roomError=False,
                        status="Connected to room",
@@ -509,6 +549,7 @@ class Backend(QObject):
         self._blocked.clear()
         self._roster = []
         self._emit(busy=False, connected=False, roomError=False, roomKey="", players=[],
+                   adapterProfile="", profileError="", profileBusy=False,
                    blacklist=[], approval=None, status="Room closed")
 
     async def _stop_services(self):
@@ -698,47 +739,42 @@ class Backend(QObject):
             except asyncio.TimeoutError:
                 pass
 
-    @Slot(bool)
-    def runDiagnostics(self, complete):
-        if self._state["checking"]:
-            return
-        self._apply({"checking": True, "needsSetup": False, "completeSetup": complete,
-                     "diagnostic": [{"title": "Checking this PC", "detail": "Please wait…"}]})
-        self._submit(self._diagnose())
-
     @Slot()
     def preparePC(self):
-        if self._state["checking"] or self._state["busy"]:
+        if self._state["checking"] or self._state["busy"] or self._state["profileBusy"]:
             return
-        self._apply({"checking": True, "needsSetup": False,
-                     "diagnostic": [{"title": "Preparing this PC", "detail": "Approve the Windows prompt if asked."}]})
-        self._submit(self._diagnose(repair=True))
+        self._apply({"checking": True,
+                     "diagnostic": [{"title": "Preparing this PC", "detail": "Approve the Windows administrator prompt."}]})
+        self._submit(self._diagnose())
 
-    def _run_setup(self):
+    def _run_helper(self, *arguments):
         helper = pc_setup.setup_exe()
         if not helper.is_file():
             raise RuntimeError("Extract the full ZIP. Keep the Prepare this PC folder beside NN VLA.")
-        result = subprocess.run([str(helper), "--guided", "--app", sys.executable],
+        result = subprocess.run([str(helper), "--app", sys.executable, *arguments],
                                 capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode:
+        if result.returncode and not result.stdout:
             message = result.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(message or "Setup stopped. Open Prepare this PC to see the error.")
+        return result.stdout
 
-    async def _diagnose(self, repair=False):
+    def _run_setup(self):
+        rows = json.loads(self._run_helper("--guided"))
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("Use the Prepare this PC folder from the same ZIP as NN VLA.")
+        return rows
+
+    async def _diagnose(self):
         rows = []
-        needs_setup = False
-        app = Path(sys.executable) if getattr(sys, "frozen", False) else None
         try:
-            if repair:
-                await asyncio.to_thread(self._run_setup)
-            rows, needs_setup = await asyncio.to_thread(pc_setup.check_pc, app)
-            if app and not pc_setup.setup_exe().is_file():
-                rows.insert(0, {"title": "Setup tool missing", "detail": "Extract the full ZIP beside this app."})
-                needs_setup = False
+            rows = await asyncio.to_thread(self._run_setup)
+        except Exception as exc:
+            rows.append({"title": "Setup failed", "detail": str(exc) or type(exc).__name__})
+        try:
             if not self._room and not self._state["busy"]:
                 ports = await asyncio.to_thread(pc_setup.occupied_ports)
                 if ports:
-                    rows.append({"title": "Ports in use", "detail": ", ".join(ports) +
+                    rows.insert(0, {"title": "Ports in use", "detail": ", ".join(ports) +
                                  ". Close other room apps and check again."})
                 else:
                     rows.append({"title": "Room ports", "detail": "Available"})
@@ -749,7 +785,7 @@ class Backend(QObject):
                 status = await asyncio.to_thread(self._tunnel.status, network_id)
                 rows.append({"title": "Room", "detail": status.message})
                 if not self._ping_server:
-                    rows.append({"title": "Ping unavailable", "detail": "TCP 47808 is in use. Close other room apps."})
+                    rows.insert(0, {"title": "Ping unavailable", "detail": "TCP 47808 is in use. Close other room apps."})
                 for player in self._state["players"]:
                     route = player.get("route", "Checking")
                     if route == "You":
@@ -762,12 +798,10 @@ class Backend(QObject):
             elif self._state["roomError"]:
                 rows.insert(0, {"title": "Last room attempt", "detail": self._state["status"]})
             if any(p.get("route") == "Relayed" for p in self._state["players"]):
-                rows.append({"title": "Relayed peer", "detail": "Check both PCs. Try another network or host if relay persists."})
+                rows.insert(0, {"title": "Relayed peer", "detail": "Check both PCs. Try another network or host if relay persists."})
         except Exception as exc:
-            rows.insert(0, {"title": "Setup failed" if repair else "Check failed",
-                            "detail": str(exc) or type(exc).__name__})
-            needs_setup = repair
-        self._emit(diagnostic=rows, checking=False, needsSetup=needs_setup)
+            rows.append({"title": "Network check failed", "detail": str(exc) or type(exc).__name__})
+        self._emit(diagnostic=rows, checking=False)
 
     def close(self):
         if self._closed:

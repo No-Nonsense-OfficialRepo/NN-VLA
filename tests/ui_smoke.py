@@ -39,29 +39,38 @@ window = engine.rootObjects()[0]
 assert window.width() == 320 and window.height() == 320
 assert window.flags() & Qt.FramelessWindowHint
 assert window.minimumHeight() == 320 and window.maximumHeight() > 320
+actions = window.findChild(QObject, "startActions")
+assert [item.property("text") for item in actions.children() if item.property("text")] == [
+    "Choose a room role", "Create a private virtual LAN or join one.", "Host", "Join"
+]
+assert not window.findChild(QObject, "forceSetup").property("visible")
 for screen in ("host", "options", "join", "options", "start"):
     backend.show(screen)
     app.processEvents()
     assert backend.state["screen"] == screen
+backend._apply({"role": "host"})
 backend.show("options")
 app.processEvents()
-setup = window.findChild(QObject, "completeSetup")
-consent = window.findChild(QObject, "setupConsent")
+setup = window.findChild(QObject, "forceSetup")
 diagnostic = window.findChild(QObject, "diagnosticPopup")
+assert setup.property("text") == "Force Setup"
 assert setup.property("visible") and setup.property("enabled")
-with patch("vla_app.pc_setup.check_pc", return_value=([{"title": "Setup needed", "detail": "Test"}], True)), \
-        patch("vla_app.pc_setup.occupied_ports", return_value=[]), \
-        patch.object(backend, "_run_setup") as repair:
+QTest.qWait(100)
+assert window.findChild(QObject, "settingsScrollBar").property("visible")
+rows = [{"title": "Setup check", "detail": str(i)} for i in range(10)]
+with patch("vla_app.pc_setup.occupied_ports", return_value=[]), \
+        patch.object(backend, "_run_setup", return_value=rows) as repair:
     setup.clicked.emit()
     for _ in range(50):
         QTest.qWait(20)
-        if consent.property("visible"):
+        if not backend.state["checking"]:
             break
-    assert diagnostic.property("visible") and consent.property("visible")
-    assert backend.state["needsSetup"] and not backend.state["checking"]
-    consent.close()
+    repair.assert_called_once_with()
+    assert diagnostic.property("visible") and not backend.state["checking"]
+    assert backend.state["diagnostic"][0] == rows[0]
+    QTest.qWait(100)
+    assert window.findChild(QObject, "setupScrollBar").property("visible")
     diagnostic.close()
-    repair.assert_not_called()
 backend.show("start")
 QTimer.singleShot(750, app.quit)
 app.exec()
